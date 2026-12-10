@@ -1,3 +1,13 @@
+---
+title: MORPHOSLOT
+emoji: 🧬
+colorFrom: green
+colorTo: emerald
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # MORPHOSLOT — Physarum-Inspired Adaptive Slotting Sidecar
 
 **Team Fade · NEXUS 2026 Ideathon (Round 2 Prototype)**
