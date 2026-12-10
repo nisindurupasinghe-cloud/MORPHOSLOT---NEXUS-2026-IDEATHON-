@@ -506,6 +506,56 @@
         "static_abc_pick_distance_m": 278.9472,
         "gain_over_static_pct": 1.53
       }
+    ],
+    "move_budget_curve": [
+      {
+        "move_budget": 0,
+        "morphoslot_pick_distance_m": 283.2831,
+        "static_abc_pick_distance_m": 283.2831,
+        "mean_moves_used": 0.0,
+        "thrashing_rate_pct": 0.0,
+        "gain_over_static_pct": 0.0
+      },
+      {
+        "move_budget": 10,
+        "morphoslot_pick_distance_m": 279.8284,
+        "static_abc_pick_distance_m": 283.2831,
+        "mean_moves_used": 10.0,
+        "thrashing_rate_pct": 10.0,
+        "gain_over_static_pct": 1.22
+      },
+      {
+        "move_budget": 25,
+        "morphoslot_pick_distance_m": 276.3997,
+        "static_abc_pick_distance_m": 283.2831,
+        "mean_moves_used": 25.0,
+        "thrashing_rate_pct": 3.64,
+        "gain_over_static_pct": 2.43
+      },
+      {
+        "move_budget": 50,
+        "morphoslot_pick_distance_m": 268.2409,
+        "static_abc_pick_distance_m": 283.2831,
+        "mean_moves_used": 50.0,
+        "thrashing_rate_pct": 3.4,
+        "gain_over_static_pct": 5.31
+      },
+      {
+        "move_budget": 75,
+        "morphoslot_pick_distance_m": 262.495,
+        "static_abc_pick_distance_m": 283.2831,
+        "mean_moves_used": 75.0,
+        "thrashing_rate_pct": 3.02,
+        "gain_over_static_pct": 7.34
+      },
+      {
+        "move_budget": 100,
+        "morphoslot_pick_distance_m": 257.0447,
+        "static_abc_pick_distance_m": 283.2831,
+        "mean_moves_used": 100.0,
+        "thrashing_rate_pct": 3.7,
+        "gain_over_static_pct": 9.26
+      }
     ]
   },
   "milp_verification": {

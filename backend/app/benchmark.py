@@ -654,7 +654,46 @@ def run_stress_suite(
             }
         )
 
+    # Move-Budget M Sensitivity Curve (M = 0..100)
+    budget_curve = []
+    sc_budget = generate_synthetic_scenario(
+        gen_cfg=GeneratorConfig(
+            num_skus=num_skus,
+            num_nights=num_nights,
+            seasonal_flip_night=seasonal_flip_night,
+            orders_per_night=orders_per_night,
+            missing_id_rate=0.03,
+            seed=seed,
+        ),
+        physarum_cfg=phys_cfg,
+    )
+    res_a_budget = run_arm_simulation(sc_budget, "A_STATIC_ABC", phys_cfg, alloc_cfg)
+    for m_cap in (0, 10, 25, 50, 75, 100):
+        b_cfg = AllocatorConfig(
+            horizon_nights=alloc_cfg.horizon_nights,
+            move_budget=m_cap,
+            move_cost_lambda=alloc_cfg.move_cost_lambda,
+            hysteresis_epsilon=alloc_cfg.hysteresis_epsilon,
+        )
+        res_d_b = run_arm_simulation(sc_budget, "D_MORPHOSLOT", phys_cfg, b_cfg)
+        budget_curve.append(
+            {
+                "move_budget": m_cap,
+                "morphoslot_pick_distance_m": res_d_b.mean_pick_distance_m,
+                "static_abc_pick_distance_m": res_a_budget.mean_pick_distance_m,
+                "mean_moves_used": res_d_b.mean_moves_used,
+                "thrashing_rate_pct": res_d_b.thrashing_rate_pct,
+                "gain_over_static_pct": round(
+                    100.0
+                    * (res_a_budget.mean_pick_distance_m - res_d_b.mean_pick_distance_m)
+                    / max(res_a_budget.mean_pick_distance_m, 1e-9),
+                    2,
+                ),
+            }
+        )
+
     return {
         "scenarios": scenario_results,
         "unresolved_row_degradation_curve": noise_curve,
+        "move_budget_curve": budget_curve,
     }

@@ -73,6 +73,10 @@ export interface LiveSimResponse {
     perishable_golden_share_pct: number;
     moves_used: number;
     move_budget: number;
+    move_cadence?: "daily" | "twice_weekly" | "weekly";
+    cadence_interval_days?: number;
+    last_rebalance_night?: number;
+    is_rebalance_night?: boolean;
     budget_compliance: boolean;
     zone_violations: number;
     flow_conservation_error: number;
@@ -104,6 +108,7 @@ export interface LiveSimParams {
   missing_id_rate: number;
   demand_multiplier: number;
   move_budget: number;
+  move_cadence: "daily" | "twice_weekly" | "weekly";
   horizon_nights: number;
   move_cost_lambda: number;
   hysteresis_epsilon: number;
@@ -223,6 +228,14 @@ export interface BenchmarkResponse {
       missing_id_rate_pct: number;
       morphoslot_pick_distance_m: number;
       static_abc_pick_distance_m: number;
+      gain_over_static_pct: number;
+    }[];
+    move_budget_curve?: {
+      move_budget: number;
+      morphoslot_pick_distance_m: number;
+      static_abc_pick_distance_m: number;
+      mean_moves_used: number;
+      thrashing_rate_pct: number;
       gain_over_static_pct: number;
     }[];
   };

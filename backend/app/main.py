@@ -6,7 +6,7 @@ import io
 import json
 from collections import OrderedDict
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Literal, Optional, Set, Tuple
 
 import networkx as nx
 import pandas as pd
@@ -109,6 +109,7 @@ class LiveSimRequest(BaseModel):
     missing_id_rate: float = Field(default=0.03, ge=0.0, le=0.35)
     demand_multiplier: float = Field(default=1.0, ge=0.5, le=2.5)
     move_budget: int = Field(default=25, ge=1, le=100)
+    move_cadence: Literal["daily", "twice_weekly", "weekly"] = "daily"
     horizon_nights: int = Field(default=7, ge=1, le=30)
     move_cost_lambda: float = Field(default=4.0, ge=0.0, le=50.0)
     hysteresis_epsilon: float = Field(default=1.5, ge=0.0, le=20.0)
@@ -181,15 +182,24 @@ def _run_pipeline_on_batch(
     blocked_aisles: Tuple[int, ...],
     promo_multipliers: Dict[str, float],
     warmup_nights: int = 4,
+    move_cadence: str = "daily",
     session_id: str = "live-default",
     data_label: str = "SYNTHETIC_CALIBRATED_GENERATOR",
 ) -> dict:
     """Run Physarum warm-up + allocation + COI baseline comparison on an IngestedBatch."""
-    # Warm up Physarum conductance across trailing nights up to target_night
-    start_n = max(1, target_night - warmup_nights + 1)
+    cadence_days = {"daily": 1, "twice_weekly": 3, "weekly": 7}.get(move_cadence, 1)
+    if cadence_days == 1:
+        exec_night = target_night
+    else:
+        rem = target_night % cadence_days
+        exec_night = target_night if rem == 0 else max(1, target_night - rem)
+
+    # Warm up Physarum conductance daily across trailing nights up to target_night
+    start_n = min(max(1, target_night - warmup_nights + 1), exec_night)
     q0_cal = None
     phys_res = None
     demand = None
+    exec_slot_costs = None
 
     for n in range(start_n, target_night + 1):
         demand = compute_nightly_demand(
@@ -207,9 +217,12 @@ def _run_pipeline_on_batch(
             q0_calibration=q0_cal,
         )
         q0_cal = phys_res.q0_calibration
+        if n == exec_night:
+            exec_slot_costs = compute_slot_accessibility_costs(wh, phys_res.bay_costs)
 
     assert phys_res is not None and demand is not None
     slot_costs = compute_slot_accessibility_costs(wh, phys_res.bay_costs)
+    alloc_slot_costs = exec_slot_costs if exec_slot_costs is not None else slot_costs
 
     # Evaluate BEFORE (stale/current layout)
     mean_d_before, tot_d_before, gini_before = evaluate_orders_sshape(
@@ -220,11 +233,11 @@ def _run_pipeline_on_batch(
     )
     viol_before = verify_layout_constraints(batch.sku_master, batch.slot_master)
 
-    # Run MORPHOSLOT allocator
+    # Run MORPHOSLOT allocator (using accessibility costs from the scheduled rebalance night)
     alloc_res = allocate_slotting_moves(
         sku_master=batch.sku_master,
         slot_master=batch.slot_master,
-        slot_costs=slot_costs,
+        slot_costs=alloc_slot_costs,
         sku_demand_eff=demand.sku_demand_eff,
         cfg=alloc_cfg,
         blocked_aisles=blocked_aisles,
@@ -295,6 +308,10 @@ def _run_pipeline_on_batch(
         "perishable_golden_share_pct": perish_after,
         "moves_used": alloc_res.moves_used,
         "move_budget": alloc_cfg.move_budget,
+        "move_cadence": move_cadence,
+        "cadence_interval_days": cadence_days,
+        "last_rebalance_night": exec_night,
+        "is_rebalance_night": exec_night == target_night,
         "budget_compliance": alloc_res.moves_used <= alloc_cfg.move_budget,
         "zone_violations": alloc_res.zone_violations,
         "flow_conservation_error": phys_res.flow_conservation_error,
@@ -400,6 +417,7 @@ def simulate_live(req: LiveSimRequest) -> dict:
         alloc_cfg=alloc_cfg,
         blocked_aisles=blocked_tuple,
         promo_multipliers=req.promo_family_multipliers,
+        move_cadence=req.move_cadence,
         session_id=sid,
         data_label="SYNTHETIC_CALIBRATED_GENERATOR",
     )

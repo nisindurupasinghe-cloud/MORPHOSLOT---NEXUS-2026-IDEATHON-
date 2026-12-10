@@ -18,6 +18,7 @@ const DEFAULT_PARAMS: LiveSimParams = {
   missing_id_rate: 0.03,
   demand_multiplier: 1.0,
   move_budget: 25,
+  move_cadence: "daily",
   horizon_nights: 7,
   move_cost_lambda: 4.0,
   hysteresis_epsilon: 1.5,

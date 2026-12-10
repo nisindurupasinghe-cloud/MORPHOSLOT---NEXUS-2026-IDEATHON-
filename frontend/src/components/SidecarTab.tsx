@@ -188,6 +188,24 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             </label>
 
             <label className="flex flex-col gap-1">
+              <span className="text-slate-600 font-medium">Move Cadence</span>
+              <select
+                value={params.move_cadence}
+                onChange={(e) =>
+                  onParamsChange({
+                    ...params,
+                    move_cadence: e.target.value as "daily" | "twice_weekly" | "weekly",
+                  })
+                }
+                className="border border-slate-300 rounded-md px-2 py-1.5 bg-white"
+              >
+                <option value="daily">Daily (1d)</option>
+                <option value="twice_weekly">Twice-Weekly (3d)</option>
+                <option value="weekly">Weekly (7d)</option>
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1">
               <span className="text-slate-600 font-medium">
                 Budget M ({params.move_budget})
               </span>
@@ -439,6 +457,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
               </div>
               <div className="text-[11px] text-slate-600 mt-0.5">
                 {simData.moves.length} actions (swaps = 2 moves)
+                {simData.kpis_after.last_rebalance_night !== undefined &&
+                  ` · Rebal N${simData.kpis_after.last_rebalance_night}`}
               </div>
             </div>
 
@@ -475,7 +495,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 {simData.kpis_after.zone_violations} viol.
               </div>
               <div className="text-[11px] text-slate-600 mt-0.5">
-                Flow err: {simData.kpis_after.flow_conservation_error.toExponential(1)}
+                Flow err: {simData.kpis_after.flow_conservation_error.toExponential(1)} · C4 ρ:{" "}
+                {simData.kpis_after.spearman_cl_vs_static.toFixed(3)}
               </div>
             </div>
 

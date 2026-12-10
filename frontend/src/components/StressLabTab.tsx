@@ -233,6 +233,55 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({ benchmark }) => {
         </div>
       </div>
 
+      {/* Move-Budget M Sensitivity Curve (0 - 100) */}
+      {stress_suite.move_budget_curve && stress_suite.move_budget_curve.length > 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Move-Budget M Sensitivity Curve (M = 0 → 100 Moves/Night)
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Measures diminishing travel-distance returns vs. nightly forklift relocation cap M (swaps = 2 moves).
+              </p>
+            </div>
+          </div>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={stress_suite.move_budget_curve}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis
+                  dataKey="move_budget"
+                  tick={{ fontSize: 11 }}
+                  tickFormatter={(v) => `M=${v}`}
+                />
+                <YAxis
+                  domain={["auto", "auto"]}
+                  tick={{ fontSize: 11 }}
+                  unit=" m"
+                />
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Line
+                  type="monotone"
+                  dataKey="static_abc_pick_distance_m"
+                  name="Static ABC (m)"
+                  stroke="#94a3b8"
+                  strokeWidth={2}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="morphoslot_pick_distance_m"
+                  name="MORPHOSLOT (m)"
+                  stroke="#0284c7"
+                  strokeWidth={2.5}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
+
       {/* Paired Wilcoxon Statistical Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
         <h3 className="text-sm font-semibold text-slate-900 mb-3">
