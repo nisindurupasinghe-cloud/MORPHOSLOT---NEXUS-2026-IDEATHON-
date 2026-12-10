@@ -26,15 +26,19 @@ MORPHOSLOT is a nightly batch warehouse slotting optimization sidecar built for 
 
 ---
 
-## Deploy to Render (Recommended for Hosted Demo)
+## Live Hosted Demo (For Evaluators)
+- **Hosted Demo URL:** https://morphoslot-production.up.railway.app
+- **Health Check:** https://morphoslot-production.up.railway.app/api/health
+- **Login Required:** None (public access)
 
-This repository includes [render.yaml](render.yaml) and a unified [Dockerfile](Dockerfile) that builds the React frontend and serves both the UI and FastAPI backend from a single web service:
+---
 
-1. Push this repository to GitHub.
-2. In the [Render Dashboard](https://dashboard.render.com/), click **New + → Blueprint** (or **Web Service**), connect your GitHub repo, and Render will automatically detect `render.yaml`.
-3. Deploy — Render will build `frontend/dist`, install `backend/requirements.txt`, and start `uvicorn app.main:app` with health checks on `/api/health`.
-4. Once live, add your Render URL here for evaluators:
-   - **Hosted Demo URL:** `<paste-your-render-url-here>`
+## Deploy (Railway / Render)
+
+This repository includes a unified [Dockerfile](Dockerfile) (and [render.yaml](render.yaml)) that builds the React frontend and serves both the UI and FastAPI backend from a single web service:
+
+- **Railway:** `railway init` → `railway up --detach` → `railway domain`
+- **Render:** Connect the GitHub repo as a Blueprint using `render.yaml`.
 
 ---
 
