@@ -6,8 +6,8 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Python 3.11 runtime serving API + built frontend
-FROM python:3.11-slim
+# Stage 2: Python 3.12 runtime serving API + built frontend
+FROM python:3.12-slim
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
