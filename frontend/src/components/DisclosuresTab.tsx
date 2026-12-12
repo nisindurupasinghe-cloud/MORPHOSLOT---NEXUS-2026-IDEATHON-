@@ -29,7 +29,7 @@ const TEAM_MEMBERS = [
     name: "Manidu Samaranayake",
     role: "Platform & Digital Twin UI",
     detail:
-      "FastAPI integration, interactive 2D warehouse floor dashboard, Docker packaging, and demo",
+      "FastAPI integration, 2D/2.5D warehouse floor simulator, S-shape order replay, Docker packaging, and demo",
   },
 ];
 
@@ -42,14 +42,14 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
   return (
     <div className="space-y-5 tabular-nums">
       {/* Simulation Ground Rules Banner */}
-      <div className="rounded-xl border border-sky-200 bg-sky-50/90 p-4 flex items-start gap-3 text-xs text-sky-950">
-        <Info className="w-5 h-5 text-sky-700 shrink-0 mt-0.5" />
+      <div className="rounded-lg border border-zinc-200 border-l-4 border-l-teal-700 bg-white p-4 flex items-start gap-3 text-xs text-zinc-700 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+        <Info className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
         <div className="space-y-1 leading-relaxed">
-          <div className="font-semibold text-sm">
+          <div className="font-semibold text-sm text-zinc-900">
             Data Provenance &amp; NEXUS 2026 Ground-Rule Compliance
           </div>
           <p>
-            All benchmark runs and default presets use a{" "}
+            All benchmark runs, floor simulator timelines, and default presets use a{" "}
             <strong>calibrated synthetic ~8,000 m² / ~4,000-SKU generator</strong>{" "}
             (<code className="font-mono">generate.py</code>) paired with deterministic CSV ingestion.{" "}
             <strong>No real warehouse data was fabricated or claimed</strong>, and simulated pick-distance
@@ -60,32 +60,32 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Honest Limitations */}
-        <section className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-5 space-y-3 text-xs">
-          <h3 className="text-sm font-semibold text-slate-900">
+        <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-5 space-y-3 text-xs">
+          <h3 className="text-sm font-semibold text-zinc-900">
             Honest Operational Limitations &amp; Rollout Requirements
           </h3>
-          <ul className="space-y-2.5 text-slate-600 leading-relaxed">
-            <li className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70">
-              <strong className="text-slate-900">KPI 1 vs. KPI 4 Trade-off:</strong>{" "}
+          <ul className="space-y-2.5 text-zinc-600 leading-relaxed">
+            <li className="p-2.5 rounded-md bg-zinc-50 border border-zinc-200">
+              <strong className="text-zinc-900">KPI 1 vs. KPI 4 Trade-off:</strong>{" "}
               Spreading picks across parallel aisles to reduce aisle congestion (lower Gini) can lengthen
               individual S-shape routes versus fixed-conductivity slotting
               {armC1 && armD ? (
                 <>
                   {" "}
                   (observed in our {benchmark?.paired_benchmark.metadata.n_seeds}-seed ablation where C1 reached{" "}
-                  <code className="font-mono text-slate-800">
+                  <code className="font-mono text-zinc-800">
                     {armC1.median_pick_distance_m.toFixed(2)} m
                   </code>{" "}
                   at Gini{" "}
-                  <code className="font-mono text-slate-800">
+                  <code className="font-mono text-zinc-800">
                     {armC1.median_aisle_gini.toFixed(4)}
                   </code>{" "}
                   vs. Arm D{" "}
-                  <code className="font-mono text-slate-800">
+                  <code className="font-mono text-zinc-800">
                     {armD.median_pick_distance_m.toFixed(2)} m
                   </code>{" "}
                   at Gini{" "}
-                  <code className="font-mono text-slate-800">
+                  <code className="font-mono text-zinc-800">
                     {armD.median_aisle_gini.toFixed(4)}
                   </code>
                   ).
@@ -94,18 +94,18 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
                 "."
               )}
             </li>
-            <li className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70">
-              <strong className="text-slate-900">Storage Slotting Scope Only:</strong>{" "}
+            <li className="p-2.5 rounded-md bg-zinc-50 border border-zinc-200">
+              <strong className="text-zinc-900">Storage Slotting Scope Only:</strong>{" "}
               Fixed 2-block S-shape picker routing is held constant across all arms. Batch-level FEFO expiry
               picking, RF scanner workflows, and robotics remain governed by existing WMS/supervisor rules.
             </li>
-            <li className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70">
-              <strong className="text-slate-900">Ambiguous-Row Loss:</strong>{" "}
+            <li className="p-2.5 rounded-md bg-zinc-50 border border-zinc-200">
+              <strong className="text-zinc-900">Ambiguous-Row Loss:</strong>{" "}
               Quarantining unresolved scan rows protects layout integrity (0 invalid swaps) at the cost of a
               mild demand-signal drop quantified in our 0%–30% degradation curve.
             </li>
-            <li className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70">
-              <strong className="text-slate-900">Real Warehouse Rollout Needs:</strong>{" "}
+            <li className="p-2.5 rounded-md bg-zinc-50 border border-zinc-200">
+              <strong className="text-zinc-900">Real Warehouse Rollout Needs:</strong>{" "}
               One-time calibration of actual bay coordinates, thermal/weight rules{" "}
               <code className="font-mono">Z_s</code>, nightly CSV export/import hooks in the legacy WMS, and
               supervisor move-cost tuning (<code className="font-mono">λ</code>,{" "}
@@ -115,30 +115,31 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
         </section>
 
         {/* Privacy & Team Roles */}
-        <section className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-5 space-y-4 text-xs">
+        <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-5 space-y-4 text-xs">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-sm font-semibold text-slate-900">
+              <ShieldCheck className="w-4 h-4 text-teal-700" />
+              <h3 className="text-sm font-semibold text-zinc-900">
                 Data Privacy &amp; Responsible Technology Note
               </h3>
             </div>
-            <p className="text-slate-600 leading-relaxed">
+            <p className="text-zinc-600 leading-relaxed">
               MORPHOSLOT models <strong>aggregate slot- and family-level flow</strong> (
               <code className="font-mono">W_c(t)</code>,{" "}
               <code className="font-mono">w_l(t)</code>) strictly from order-line SKU/slot IDs.{" "}
               <strong>
                 No worker IDs, badge numbers, biometric signals, or individual picker speeds
               </strong>{" "}
-              are ingested, scored, or stored. Nightly relocation lists emit as human-auditable checklists
-              where shift supervisors retain full override control.
+              are ingested, scored, or stored. The Floor Simulator&apos;s S-shape order replay models a fixed
+              policy-level traversal speed on aggregate slot assignments, and nightly relocation lists emit as
+              human-auditable checklists with full supervisor override control.
             </p>
           </div>
 
-          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+          <div className="pt-3 border-t border-zinc-100 space-y-2.5">
             <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-slate-700" />
-              <span className="font-semibold text-slate-900 text-sm">
+              <Users className="w-4 h-4 text-zinc-700" />
+              <span className="font-semibold text-zinc-900 text-sm">
                 Team Fade — Member Contributions
               </span>
             </div>
@@ -146,13 +147,13 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
               {TEAM_MEMBERS.map((m) => (
                 <div
                   key={m.name}
-                  className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-1"
+                  className="rounded-md border border-zinc-200 bg-zinc-50/70 p-2.5 space-y-1"
                 >
-                  <div className="font-semibold text-slate-900">{m.name}</div>
-                  <div className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                  <div className="font-semibold text-zinc-900">{m.name}</div>
+                  <div className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-zinc-100 text-teal-800 border border-zinc-200">
                     {m.role}
                   </div>
-                  <p className="text-[11px] text-slate-600 leading-snug">
+                  <p className="text-[11px] text-zinc-600 leading-snug">
                     {m.detail}
                   </p>
                 </div>
@@ -163,16 +164,16 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
       </div>
 
       {/* Tools, Libraries & Literature */}
-      <section className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-5 space-y-3 text-xs">
+      <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-5 space-y-3 text-xs">
         <div className="flex items-center gap-2">
-          <BookOpen className="w-4 h-4 text-slate-700" />
-          <h3 className="text-sm font-semibold text-slate-900">
+          <BookOpen className="w-4 h-4 text-zinc-700" />
+          <h3 className="text-sm font-semibold text-zinc-900">
             Declared Open-Source Libraries, Tools &amp; References
           </h3>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-slate-600 leading-relaxed">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-zinc-600 leading-relaxed">
           <div>
-            <div className="font-semibold text-slate-800 mb-1.5">
+            <div className="font-semibold text-zinc-800 mb-1.5">
               Software &amp; AI Tooling Disclosure
             </div>
             <ul className="list-disc pl-4 space-y-1.5">
@@ -183,7 +184,8 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
                 NumPy, pytest.
               </li>
               <li>
-                <strong>Frontend UI:</strong> React 19, TypeScript, Vite, Tailwind CSS, Recharts, Lucide Icons.
+                <strong>Frontend UI:</strong> React 19, TypeScript, Vite, Tailwind CSS, Recharts, Lucide Icons,
+                custom 2D &amp; 2.5D Isometric SVG floor simulator.
               </li>
               <li>
                 <strong>AI Support Disclosure:</strong> AI coding assistance was used for scaffolding and

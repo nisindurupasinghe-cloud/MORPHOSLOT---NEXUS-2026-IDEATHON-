@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import { AlertOctagon, Ban, Eye, Layers, MapPin, ShieldCheck, X } from "lucide-react";
+import { AlertOctagon, ArrowUpRight, Ban, Eye, Layers, MapPin, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { EdgeState, NodeState, SlottingMove } from "../types";
 
 type ColorLayer = "cost" | "pressure" | "load";
@@ -12,6 +12,7 @@ interface WarehouseMapProps {
   blockedAisles: number[];
   loading?: boolean;
   onToggleBlockedAisle?: (aisleNum: number) => void;
+  onOpenSimulator?: () => void;
 }
 
 function slotIdToBayNode(slotId: string): string {
@@ -24,10 +25,10 @@ function slotIdToBayNode(slotId: string): string {
 }
 
 const COLOR_STOPS: [number, [number, number, number]][] = [
-  [0.0, [16, 185, 129]], // #10B981 emerald
-  [0.35, [6, 182, 212]], // #06B6D4 cyan
-  [0.7, [245, 158, 11]], // #F59E0B amber
-  [1.0, [244, 63, 94]], // #F43F5E rose
+  [0.0, [153, 246, 228]], // #99F6E4 pale teal (best accessibility / lowest C_l)
+  [0.35, [20, 184, 166]], // #14B8A6 muted teal
+  [0.7, [100, 116, 139]], // #64748B slate
+  [1.0, [184, 107, 82]], // #B86B52 terracotta-ochre (highest cost)
 ];
 
 function interpolateColor(tRaw: number): string {
@@ -43,7 +44,7 @@ function interpolateColor(tRaw: number): string {
       return `rgb(${r}, ${g}, ${b})`;
     }
   }
-  return "rgb(244, 63, 94)";
+  return "rgb(184, 107, 82)";
 }
 
 function bezierArcPath(
@@ -74,6 +75,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
   blockedAisles,
   loading = false,
   onToggleBlockedAisle,
+  onOpenSimulator,
 }) => {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [colorLayer, setColorLayer] = useState<ColorLayer>("cost");
@@ -132,27 +134,27 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
         label: "CHILLED ZONE (A01–A04 · Zs LOCKED)",
         start: ch.start,
         width: Math.max(5, ch.end - ch.start),
-        fill: "rgba(6, 182, 212, 0.08)",
-        stroke: "rgba(34, 211, 238, 0.35)",
-        textColor: "#67E8F9",
+        fill: "none",
+        stroke: "rgba(148, 197, 219, 0.25)",
+        textColor: "#93C5FD",
       },
       {
         key: "AMBIENT",
         label: "AMBIENT STANDARD ZONE (A05–A16)",
         start: am.start,
         width: Math.max(5, am.end - am.start),
-        fill: "rgba(148, 163, 184, 0.04)",
-        stroke: "rgba(148, 163, 184, 0.22)",
-        textColor: "#CBD5E1",
+        fill: "none",
+        stroke: "rgba(255, 255, 255, 0.10)",
+        textColor: "#A1A1AA",
       },
       {
         key: "HEAVY",
         label: "AMBIENT HEAVY ZONE (A17–A20)",
         start: hv.start,
         width: Math.max(5, hv.end - hv.start),
-        fill: "rgba(245, 158, 11, 0.07)",
-        stroke: "rgba(251, 191, 36, 0.32)",
-        textColor: "#FCD34D",
+        fill: "none",
+        stroke: "rgba(217, 179, 130, 0.24)",
+        textColor: "#D6B48A",
       },
     ];
   }, [nodes]);
@@ -208,19 +210,19 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
   const layerUnit = colorLayer === "load" ? " picks" : "";
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden">
+    <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
       {/* Header & Layer Controls */}
-      <div className="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 bg-white">
+      <div className="px-4 py-3 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3 bg-white">
         <div>
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-sm font-semibold text-zinc-900">
               ~8,000 m² Floor Digital Twin &amp; Physarum Conductance Field
             </h3>
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-slate-100 text-slate-600 border border-slate-200">
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-100 text-zinc-600 border border-zinc-200">
               G = (V, E) · {nodes.length} nodes · {edges.length} edges
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-zinc-500 mt-0.5">
             Click any bay to inspect telemetry or click aisle headers (A01–A20) to simulate aisle blockage.
           </p>
         </div>
@@ -230,7 +232,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
           <div
             role="group"
             aria-label="Node color layer"
-            className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-[11px] font-medium"
+            className="inline-flex items-center rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium"
           >
             {(
               [
@@ -243,10 +245,10 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => setColorLayer(opt.id)}
-                className={`px-2.5 py-1 rounded-md transition-colors ${
+                className={`px-2.5 py-1 rounded-[5px] transition-colors ${
                   colorLayer === opt.id
-                    ? "bg-slate-900 text-white shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-zinc-900 text-white shadow-sm"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
                 {opt.label}
@@ -257,22 +259,33 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
           <button
             type="button"
             onClick={() => setShowAllMoves((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border transition-colors ${
               showAllMoves
-                ? "bg-cyan-50 text-cyan-800 border-cyan-300"
-                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                ? "bg-zinc-900 text-white border-zinc-900"
+                : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
             }`}
           >
             <Eye className="w-3.5 h-3.5" />
             All Moves ({moves.filter((m) => m.approved).length})
           </button>
+
+          {onOpenSimulator && (
+            <button
+              type="button"
+              onClick={onOpenSimulator}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border border-teal-700/30 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70 transition-colors"
+            >
+              Floor Simulator
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
       {/* Active Blocked Aisle Pills (if any) */}
       {blockedAisles.length > 0 && (
-        <div className="px-4 py-2 bg-rose-50 border-b border-rose-200/80 flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1 font-semibold text-rose-800">
+        <div className="px-4 py-2 bg-red-50/70 border-b border-red-200/80 flex flex-wrap items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1 font-semibold text-red-800">
             <AlertOctagon className="w-3.5 h-3.5" />
             Simulated Blocked Aisles:
           </span>
@@ -281,7 +294,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
               key={aNum}
               type="button"
               onClick={() => onToggleBlockedAisle?.(aNum)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-rose-300 text-rose-700 font-mono text-[11px] font-semibold hover:bg-rose-100"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-red-300 text-red-800 font-mono text-[11px] font-semibold hover:bg-red-50"
             >
               A{String(aNum).padStart(2, "0")}
               <X className="w-3 h-3" />
@@ -293,12 +306,12 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
       {/* Dark CAD Blueprint Viewport */}
       <div
         ref={stageRef}
-        className="relative bg-[#0B1120] overflow-x-auto telemetry-scroll"
+        className="relative bg-[#12151B] overflow-x-auto telemetry-scroll"
         onMouseLeave={() => setHoverInfo(null)}
       >
         {loading && (
-          <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/90 border border-cyan-500/40 text-[11px] font-medium text-cyan-300 backdrop-blur-sm">
-            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+          <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-900/95 border border-zinc-700 text-[11px] font-medium text-zinc-200">
+            <RefreshCw className="w-3 h-3 animate-spin text-teal-400" />
             Solving Kirchhoff Field…
           </div>
         )}
@@ -317,7 +330,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
               <path
                 d={`M ${scaleX * 5} 0 L 0 0 0 ${scaleY * 5}`}
                 fill="none"
-                stroke="rgba(148, 163, 184, 0.06)"
+                stroke="rgba(255, 255, 255, 0.045)"
                 strokeWidth="0.8"
               />
             </pattern>
@@ -330,7 +343,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
               markerHeight="5.5"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#A78BFA" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#FFFFFF" />
             </marker>
             <marker
               id="fleet-arrow"
@@ -341,7 +354,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
               markerHeight="4"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="rgba(34, 211, 238, 0.75)" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="rgba(228, 228, 231, 0.7)" />
             </marker>
           </defs>
 
@@ -358,8 +371,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                 height={80 * scaleY}
                 fill={z.fill}
                 stroke={z.stroke}
+                strokeDasharray="4 4"
                 strokeWidth={1}
-                rx={4}
+                rx={2}
               />
               <text
                 x={sx(z.start + z.width / 2)}
@@ -390,15 +404,15 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                   width={28}
                   height={14}
                   rx={3}
-                  fill={isBlocked ? "rgba(244, 63, 94, 0.25)" : "rgba(30, 41, 59, 0.85)"}
-                  stroke={isBlocked ? "#F43F5E" : "rgba(148, 163, 184, 0.25)"}
+                  fill={isBlocked ? "rgba(224, 82, 82, 0.22)" : "rgba(255, 255, 255, 0.04)"}
+                  stroke={isBlocked ? "#E05252" : "rgba(255, 255, 255, 0.14)"}
                   strokeWidth={0.9}
                 />
                 <text
                   x={sx(x)}
                   y={sy(80) - 7.5}
                   textAnchor="middle"
-                  fill={isBlocked ? "#FDA4AF" : "#CBD5E1"}
+                  fill={isBlocked ? "#FCA5A5" : "#A1A1AA"}
                   className="text-[8.5px] font-mono font-semibold"
                 >
                   A{String(aNum).padStart(2, "0")}
@@ -442,12 +456,12 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
             const strokeW = e.blocked ? 2.4 : 1.0 + dNorm * 2.1;
             const loadRatio = Math.abs(e.flux) / Math.max(e.capacity, 1);
             const strokeColor = e.blocked
-              ? "#F43F5E"
+              ? "#E05252"
               : loadRatio > 0.85
-              ? "#F59E0B"
+              ? "#D97706"
               : dNorm > 1.25
-              ? "#22D3EE"
-              : "#475569";
+              ? "#2DD4BF"
+              : "#3F4756";
 
             return (
               <line
@@ -480,8 +494,8 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                     key={`fleet-${m.move_seq}`}
                     d={bezierArcPath(sx(fn.x_m), sy(fn.y_m), sx(tn.x_m), sy(tn.y_m), 20)}
                     fill="none"
-                    stroke="rgba(34, 211, 238, 0.45)"
-                    strokeWidth={1.6}
+                    stroke="rgba(228, 228, 231, 0.42)"
+                    strokeWidth={1.4}
                     markerEnd="url(#fleet-arrow)"
                   />
                 );
@@ -504,8 +518,8 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                     34
                   )}
                   fill="none"
-                  stroke="#A78BFA"
-                  strokeWidth={2.8}
+                  stroke="#FFFFFF"
+                  strokeWidth={2.4}
                   strokeDasharray="6 3"
                   markerEnd="url(#move-arrow)"
                 />
@@ -515,11 +529,11 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                     sy(nodeById.get(highlightFromBay)!.y_m) - 12
                   })`}
                 >
-                  <rect x={-18} y={-10} width={36} height={13} rx={3} fill="#1E293B" stroke="#60A5FA" />
+                  <rect x={-18} y={-10} width={36} height={13} rx={3} fill="#181C24" stroke="#A1A1AA" />
                   <text
                     textAnchor="middle"
                     y={-1}
-                    fill="#93C5FD"
+                    fill="#E4E4E7"
                     className="text-[7.5px] font-mono font-bold"
                   >
                     FROM
@@ -530,11 +544,11 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                     sy(nodeById.get(highlightToBay)!.y_m) - 12
                   })`}
                 >
-                  <rect x={-14} y={-10} width={28} height={13} rx={3} fill="#2E1065" stroke="#A78BFA" />
+                  <rect x={-14} y={-10} width={28} height={13} rx={3} fill="#0F766E" stroke="#5EEAD4" />
                   <text
                     textAnchor="middle"
                     y={-1}
-                    fill="#DDD6FE"
+                    fill="#FFFFFF"
                     className="text-[7.5px] font-mono font-bold"
                   >
                     TO
@@ -551,7 +565,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                 cy={sy(nodeById.get(highlightFromBay)!.y_m)}
                 r={11}
                 fill="none"
-                stroke="#A78BFA"
+                stroke="#FFFFFF"
                 strokeWidth={2}
                 strokeDasharray="3 2"
               />
@@ -560,11 +574,11 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                   sy(nodeById.get(highlightFromBay)!.y_m) - 16
                 })`}
               >
-                <rect x={-34} y={-10} width={68} height={13} rx={3} fill="#2E1065" stroke="#A78BFA" />
+                <rect x={-34} y={-10} width={68} height={13} rx={3} fill="#0F766E" stroke="#5EEAD4" />
                 <text
                   textAnchor="middle"
                   y={-1}
-                  fill="#EDE9FE"
+                  fill="#FFFFFF"
                   className="text-[7.5px] font-mono font-bold"
                 >
                   VERTICAL LIFT
@@ -599,16 +613,16 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                     y={sy(n.y_m) - 10}
                     width={68}
                     height={20}
-                    rx={5}
-                    fill="#0F172A"
-                    stroke="#22D3EE"
-                    strokeWidth={1.6}
+                    rx={4}
+                    fill="#181C24"
+                    stroke="#2DD4BF"
+                    strokeWidth={1.4}
                   />
                   <text
                     x={sx(n.x_m)}
                     y={sy(n.y_m) + 3.5}
                     textAnchor="middle"
-                    fill="#ECFEFF"
+                    fill="#F4F4F5"
                     className="text-[9px] font-mono font-bold"
                   >
                     DOCK (p=0)
@@ -630,12 +644,12 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                 fill={bayColor(n)}
                 stroke={
                   isTo
-                    ? "#A78BFA"
+                    ? "#FFFFFF"
                     : isFrom
-                    ? "#60A5FA"
+                    ? "#D4D4D8"
                     : isSel
                     ? "#FFFFFF"
-                    : "#0B1120"
+                    : "#12151B"
                 }
                 strokeWidth={isFrom || isTo || isSel ? 2.3 : 1.1}
                 className="cursor-pointer transition-all"
@@ -650,7 +664,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
         {hoverInfo && (
           <div
             style={{ left: hoverInfo.x, top: hoverInfo.y }}
-            className="pointer-events-none absolute z-30 w-56 rounded-lg bg-slate-950/95 border border-slate-700/90 px-3 py-2 text-[11px] text-slate-200 shadow-xl backdrop-blur-md tabular-nums"
+            className="pointer-events-none absolute z-30 w-56 rounded-md bg-zinc-950/95 border border-zinc-700 px-3 py-2 text-[11px] text-zinc-200 shadow-lg tabular-nums"
           >
             {hoverInfo.node ? (
               <div className="space-y-1">
@@ -658,23 +672,23 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                   <span className="font-mono font-bold text-white">
                     {hoverInfo.node.node_id}
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 text-[9px] font-semibold">
+                  <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-teal-300 text-[9px] font-semibold">
                     {hoverInfo.node.zone_type}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-zinc-400">
                   <span>Accessibility C_l:</span>
                   <span className="font-mono text-white font-semibold">
                     {hoverInfo.node.accessibility_cost.toFixed(3)}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-zinc-400">
                   <span>Pressure p_i:</span>
                   <span className="font-mono text-white">
                     {hoverInfo.node.pressure.toFixed(3)}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-zinc-400">
                   <span>Family Sink w_l:</span>
                   <span className="font-mono text-white">
                     {hoverInfo.node.sink_load.toFixed(2)}
@@ -688,24 +702,24 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                     {hoverInfo.edge.source} ↔ {hoverInfo.edge.target}
                   </span>
                   {hoverInfo.edge.blocked && (
-                    <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[9px] font-bold">
+                    <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-bold">
                       BLOCKED
                     </span>
                   )}
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-zinc-400">
                   <span>Conductivity D_ij:</span>
-                  <span className="font-mono text-cyan-300 font-semibold">
+                  <span className="font-mono text-teal-300 font-semibold">
                     {hoverInfo.edge.conductivity.toFixed(3)}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-zinc-400">
                   <span>Flux |Q_ij| / Cap:</span>
                   <span className="font-mono text-white">
                     {Math.abs(hoverInfo.edge.flux).toFixed(1)} / {hoverInfo.edge.capacity.toFixed(0)}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-zinc-400">
                   <span>Resistance R_ij:</span>
                   <span className="font-mono text-white">
                     {hoverInfo.edge.resistance.toFixed(3)}
@@ -718,13 +732,13 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
       </div>
 
       {/* Calibrated Colorbar + Complete Edge Legend */}
-      <div className="px-4 py-2.5 bg-slate-900 text-slate-300 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-[11px]">
+      <div className="px-4 py-2.5 bg-[#171B23] text-zinc-300 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-[11px]">
         <div className="flex items-center gap-2.5 tabular-nums">
-          <span className="inline-flex items-center gap-1 font-medium text-slate-200">
-            <Layers className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="inline-flex items-center gap-1 font-medium text-zinc-200">
+            <Layers className="w-3.5 h-3.5 text-teal-400" />
             {layerLabel}:
           </span>
-          <span className="font-mono text-emerald-300">
+          <span className="font-mono text-teal-300">
             {metricRange.min.toFixed(2)}
             {layerUnit}
           </span>
@@ -732,30 +746,30 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
             className="w-28 h-2 rounded-full border border-white/15"
             style={{
               background:
-                "linear-gradient(90deg, #10B981 0%, #06B6D4 35%, #F59E0B 70%, #F43F5E 100%)",
+                "linear-gradient(90deg, #99F6E4 0%, #14B8A6 35%, #64748B 70%, #B86B52 100%)",
             }}
           />
-          <span className="font-mono text-rose-300">
+          <span className="font-mono text-zinc-300">
             {metricRange.max.toFixed(2)}
             {layerUnit}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-400">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-4 h-1 rounded-full bg-cyan-400 inline-block" />
+            <span className="w-4 h-1 rounded-full bg-teal-400 inline-block" />
             High D<sub>ij</sub> (&gt;1.25)
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-4 h-1 rounded-full bg-amber-400 inline-block" />
+            <span className="w-4 h-1 rounded-full bg-amber-600 inline-block" />
             Load &gt;85% Cap
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-4 h-0.5 border-b-2 border-dashed border-rose-500 inline-block" />
+            <span className="w-4 h-0.5 border-b-2 border-dashed border-red-500 inline-block" />
             Blocked Aisle
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-4 h-0.5 border-b-2 border-dashed border-violet-400 inline-block" />
+            <span className="w-4 h-0.5 border-b-2 border-dashed border-white inline-block" />
             Selected Move
           </span>
         </div>
@@ -763,36 +777,36 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
 
       {/* Live Bay Inspector Bar */}
       {selectedNode && (
-        <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
+        <div className="px-4 py-3 bg-zinc-50 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
           <div className="flex flex-wrap items-center gap-4">
-            <span className="inline-flex items-center gap-1.5 font-mono font-bold text-slate-900">
-              <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+            <span className="inline-flex items-center gap-1.5 font-mono font-bold text-zinc-900">
+              <MapPin className="w-3.5 h-3.5 text-teal-700" />
               {selectedNode.node_id}
             </span>
-            <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-semibold text-[11px]">
+            <span className="px-2 py-0.5 rounded bg-zinc-200 text-zinc-800 font-semibold text-[11px]">
               {selectedNode.zone_type}
             </span>
-            <span className="text-slate-600">
+            <span className="text-zinc-600">
               Coord:{" "}
-              <strong className="font-mono text-slate-900">
+              <strong className="font-mono text-zinc-900">
                 ({selectedNode.x_m}m, {selectedNode.y_m}m)
               </strong>
             </span>
-            <span className="text-slate-600">
+            <span className="text-zinc-600">
               C<sub>l</sub>(t+1):{" "}
-              <strong className="font-mono text-slate-900">
+              <strong className="font-mono text-zinc-900">
                 {selectedNode.accessibility_cost.toFixed(3)}
               </strong>
             </span>
-            <span className="text-slate-600">
+            <span className="text-zinc-600">
               Pressure p<sub>i</sub>:{" "}
-              <strong className="font-mono text-slate-900">
+              <strong className="font-mono text-zinc-900">
                 {selectedNode.pressure.toFixed(3)}
               </strong>
             </span>
-            <span className="text-slate-600">
+            <span className="text-zinc-600">
               Sink w<sub>l</sub>(t):{" "}
-              <strong className="font-mono text-slate-900">
+              <strong className="font-mono text-zinc-900">
                 {selectedNode.sink_load.toFixed(2)}
               </strong>
             </span>
@@ -805,8 +819,8 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                 onClick={() => onToggleBlockedAisle(selectedNode.aisle_num!)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold border transition-colors ${
                   blockedAisles.includes(selectedNode.aisle_num)
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
-                    : "bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100"
+                    ? "bg-teal-50 text-teal-800 border-teal-300 hover:bg-teal-100"
+                    : "bg-red-50 text-red-800 border-red-300 hover:bg-red-100"
                 }`}
               >
                 {blockedAisles.includes(selectedNode.aisle_num) ? (
@@ -826,7 +840,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
               type="button"
               aria-label="Close bay inspector"
               onClick={() => setSelectedNodeId(null)}
-              className="p-1 rounded hover:bg-slate-200 text-slate-500"
+              className="p-1 rounded hover:bg-zinc-200 text-zinc-500"
             >
               <X className="w-3.5 h-3.5" />
             </button>

@@ -40,6 +40,7 @@ interface SidecarTabProps {
   ) => Promise<void>;
   onApplyOverrides: (rejectedSeqs: number[]) => Promise<void>;
   onToggleBlockedAisle: (aisleNum: number) => void;
+  onOpenSimulator?: () => void;
   onNotify: (tone: ToastMessage["tone"], text: string) => void;
 }
 
@@ -66,6 +67,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   onUploadCsvs,
   onApplyOverrides,
   onToggleBlockedAisle,
+  onOpenSimulator,
   onNotify,
 }) => {
   const [inputMode, setInputMode] = useState<"synthetic" | "csv">("synthetic");
@@ -329,22 +331,22 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   return (
     <div className="space-y-4">
       {/* Control Deck */}
-      <section className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4 space-y-3">
+      <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Input Mode Segmented Switch + Presets */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div
               role="group"
               aria-label="Data input mode"
-              className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold"
+              className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-xs font-semibold"
             >
               <button
                 type="button"
                 onClick={() => setInputMode("synthetic")}
-                className={`px-3 py-1.5 rounded-md transition-colors ${
+                className={`px-3 py-1.5 rounded-[5px] transition-colors ${
                   inputMode === "synthetic"
-                    ? "bg-slate-900 text-white shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-zinc-900 text-white shadow-sm"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
                 Calibrated Scenario
@@ -352,10 +354,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
               <button
                 type="button"
                 onClick={() => setInputMode("csv")}
-                className={`px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 transition-colors ${
+                className={`px-3 py-1.5 rounded-[5px] inline-flex items-center gap-1.5 transition-colors ${
                   inputMode === "csv"
-                    ? "bg-slate-900 text-white shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-zinc-900 text-white shadow-sm"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
                 <Upload className="w-3.5 h-3.5" />
@@ -365,44 +367,26 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
 
             {inputMode === "synthetic" && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-slate-400 mr-0.5 hidden sm:inline">
+                <span className="text-[11px] font-medium text-zinc-400 mr-0.5 hidden sm:inline">
                   Presets:
                 </span>
                 {(
                   [
-                    {
-                      id: "normal",
-                      label: "Normal Peak",
-                      cls: "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100",
-                      ring: "ring-2 ring-emerald-500/40",
-                    },
-                    {
-                      id: "surge30",
-                      label: "+30% Surge",
-                      cls: "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100",
-                      ring: "ring-2 ring-amber-500/40",
-                    },
-                    {
-                      id: "blocked10",
-                      label: "Blocked A10",
-                      cls: "bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100",
-                      ring: "ring-2 ring-rose-500/40",
-                    },
-                    {
-                      id: "noisy15",
-                      label: "15% Bad Barcodes",
-                      cls: "bg-cyan-50 text-cyan-800 border-cyan-200 hover:bg-cyan-100",
-                      ring: "ring-2 ring-cyan-500/40",
-                    },
+                    { id: "normal", label: "Normal Peak" },
+                    { id: "surge30", label: "+30% Surge" },
+                    { id: "blocked10", label: "Blocked A10" },
+                    { id: "noisy15", label: "15% Bad Barcodes" },
                   ] as const
                 ).map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => applyPreset(p.id)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-all ${
-                      p.cls
-                    } ${activePreset === p.id ? p.ring : ""}`}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                      activePreset === p.id
+                        ? "bg-zinc-900 text-white border-zinc-900"
+                        : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
+                    }`}
                   >
                     {p.label}
                   </button>
@@ -414,8 +398,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
           {/* Primary Operational Cluster */}
           <div className="flex flex-wrap items-center gap-3 ml-auto">
             {/* Budget M Quick Slider */}
-            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs">
-              <span className="font-medium text-slate-600 whitespace-nowrap">
+            <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1.5 text-xs">
+              <span className="font-medium text-zinc-600 whitespace-nowrap">
                 Budget M
               </span>
               <input
@@ -429,7 +413,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 }
                 className="morpho-slider w-20 sm:w-24"
               />
-              <span className="font-mono font-bold text-slate-900 w-6 text-right tabular-nums">
+              <span className="font-mono font-bold text-zinc-900 w-6 text-right tabular-nums">
                 {params.move_budget}
               </span>
             </div>
@@ -438,7 +422,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             <div
               role="group"
               aria-label="Relocation cadence"
-              className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-[11px] font-semibold"
+              className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-semibold"
             >
               {(
                 [
@@ -451,10 +435,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   key={c.id}
                   type="button"
                   onClick={() => onParamsChange({ ...params, move_cadence: c.id })}
-                  className={`px-2 py-1 rounded-md transition-colors ${
+                  className={`px-2 py-1 rounded-[5px] transition-colors ${
                     params.move_cadence === c.id
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white text-zinc-900 shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
                   }`}
                 >
                   {c.label}
@@ -467,16 +451,16 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
               type="button"
               aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((o) => !o)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
                 advancedOpen
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                  ? "bg-zinc-900 text-white border-zinc-900"
+                  : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               Tuning
               {nonDefaultCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-white text-[10px] font-mono">
+                <span className="px-1.5 py-0.2 rounded bg-teal-700 text-white text-[10px] font-mono">
                   {nonDefaultCount}
                 </span>
               )}
@@ -497,7 +481,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   setLastSubmittedJson(JSON.stringify(params));
                   void onRunSim();
                 }}
-                className="relative inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors"
+                className="relative inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-md bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors"
               >
                 {loading ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -508,7 +492,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 {hasPendingParamChanges && !loading && (
                   <span
                     title="Parameters modified since last run"
-                    className="w-2 h-2 rounded-full bg-amber-300 ring-2 ring-emerald-700"
+                    className="w-2 h-2 rounded-full bg-amber-300 ring-2 ring-teal-800"
                   />
                 )}
               </button>
@@ -840,18 +824,18 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   onDrop={(e) => handleDropFile(e, slot.key)}
                   className={`cursor-pointer border-2 border-dashed rounded-lg p-3 transition-colors flex flex-col justify-between ${
                     dragTarget === slot.key
-                      ? "border-cyan-500 bg-cyan-50"
+                      ? "border-teal-600 bg-teal-50/40"
                       : slot.file
-                      ? "border-emerald-300 bg-emerald-50/40"
-                      : "border-slate-300 bg-slate-50 hover:border-slate-400"
+                      ? "border-teal-600/40 bg-teal-50/30"
+                      : "border-zinc-300 bg-zinc-50 hover:border-zinc-400"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="font-semibold text-slate-800">
+                    <span className="font-semibold text-zinc-800">
                       {slot.title}
                     </span>
                     {slot.file && (
-                      <FileCheck2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <FileCheck2 className="w-4 h-4 text-teal-700 shrink-0" />
                     )}
                   </div>
                   <div className="text-[11px] text-slate-500 truncate">
@@ -885,7 +869,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       });
                     }
                   }}
-                  className="w-full h-full min-h-[56px] py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                  className="w-full h-full min-h-[56px] py-2.5 px-3 rounded-md bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors"
                 >
                   {loading ? (
                     <RefreshCw className="w-4 h-4 animate-spin" />
@@ -966,19 +950,19 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 tabular-nums"
           >
             {/* KPI 1: Pick Walk */}
-            <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-sm flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-slate-500">
+            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="text-[11px] font-medium text-zinc-500">
                 Mean S-Shape Walk / Order
               </div>
               <div className="flex items-baseline justify-between gap-2 mt-1">
-                <span className="text-xl font-bold text-slate-900">
+                <span className="text-xl font-bold text-zinc-900">
                   {simData.kpis_after.mean_pick_distance_m.toFixed(1)} m
                 </span>
                 <span
-                  className={`text-[11px] font-semibold px-1.5 py-0.5 rounded ${
+                  className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded ${
                     simData.kpis_after.distance_reduction_vs_before_pct >= 0
-                      ? "bg-emerald-50 text-emerald-700"
-                      : "bg-rose-50 text-rose-700"
+                      ? "bg-teal-50 text-teal-800"
+                      : "bg-red-50 text-red-800"
                   }`}
                 >
                   {simData.kpis_after.distance_reduction_vs_before_pct >= 0
@@ -988,7 +972,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       )}%`}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-500 mt-1">
+              <div className="text-[11px] text-zinc-500 mt-1">
                 COI: {simData.baseline_coi.mean_pick_distance_m.toFixed(1)} m (
                 {simData.kpis_after.distance_reduction_vs_coi_pct >= 0
                   ? `-${simData.kpis_after.distance_reduction_vs_coi_pct}%`
@@ -998,29 +982,29 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             </div>
 
             {/* KPI 2: Move Budget */}
-            <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
+            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
                 <span>Nightly Move Budget</span>
                 <span
                   className={`font-semibold px-1.5 py-0.2 rounded text-[10px] ${
                     simData.kpis_after.budget_compliance
-                      ? "bg-emerald-50 text-emerald-700"
-                      : "bg-rose-50 text-rose-700"
+                      ? "bg-zinc-100 text-teal-800"
+                      : "bg-red-50 text-red-800"
                   }`}
                 >
                   {simData.kpis_after.budget_compliance ? "Compliant" : "Over"}
                 </span>
               </div>
-              <div className="text-xl font-bold text-slate-900 mt-1">
+              <div className="text-xl font-bold text-zinc-900 mt-1">
                 {simData.kpis_after.moves_used}{" "}
-                <span className="text-sm font-medium text-slate-400">
+                <span className="text-sm font-medium text-zinc-400">
                   / {simData.kpis_after.move_budget}
                 </span>
               </div>
               <div className="mt-1.5 space-y-1">
-                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                <div className="w-full h-1.5 bg-zinc-100 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-emerald-500 rounded-full transition-all"
+                    className="h-full bg-teal-700 rounded-full transition-all"
                     style={{
                       width: `${Math.min(
                         100,
@@ -1031,7 +1015,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     }}
                   />
                 </div>
-                <div className="text-[11px] text-slate-500">
+                <div className="text-[11px] text-zinc-500">
                   {swapCount} swaps · {singleCount} single
                   {simData.kpis_after.last_rebalance_night !== undefined &&
                     ` · N${simData.kpis_after.last_rebalance_night}`}
@@ -1040,12 +1024,12 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             </div>
 
             {/* KPI 3: Perishable Golden Share */}
-            <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-sm flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-slate-500">
+            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="text-[11px] font-medium text-zinc-500">
                 Perishable Golden Share
               </div>
               <div className="flex items-baseline justify-between gap-2 mt-1">
-                <span className="text-xl font-bold text-slate-900">
+                <span className="text-xl font-bold text-zinc-900">
                   {simData.kpis_after.perishable_golden_share_pct.toFixed(1)}%
                 </span>
                 {(() => {
@@ -1054,10 +1038,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     simData.kpis_before.perishable_golden_share_pct;
                   return (
                     <span
-                      className={`text-[11px] font-semibold px-1.5 py-0.5 rounded ${
+                      className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded ${
                         diff >= 0
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-amber-50 text-amber-700"
+                          ? "bg-teal-50 text-teal-800"
+                          : "bg-amber-50 text-amber-800"
                       }`}
                     >
                       {diff >= 0 ? "+" : ""}
@@ -1066,61 +1050,61 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   );
                 })()}
               </div>
-              <div className="text-[11px] text-slate-500 mt-1">
+              <div className="text-[11px] text-zinc-500 mt-1">
                 Before: {simData.kpis_before.perishable_golden_share_pct.toFixed(1)}%
               </div>
             </div>
 
             {/* KPI 4: Aisle Traffic Gini */}
-            <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-sm flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-slate-500">
+            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="text-[11px] font-medium text-zinc-500">
                 Aisle Traffic Gini
               </div>
-              <div className="text-xl font-bold text-slate-900 mt-1 font-mono">
+              <div className="text-xl font-bold text-zinc-900 mt-1 font-mono">
                 {simData.kpis_after.aisle_traffic_gini.toFixed(3)}
               </div>
-              <div className="text-[11px] text-slate-500 mt-1">
+              <div className="text-[11px] text-zinc-500 mt-1">
                 Before: {simData.kpis_before.aisle_traffic_gini.toFixed(3)} · COI:{" "}
                 {simData.baseline_coi.aisle_traffic_gini.toFixed(3)}
               </div>
             </div>
 
             {/* KPI 5: Zone Locks & Kirchhoff Conservation */}
-            <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-sm flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-slate-500">
+            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="text-[11px] font-medium text-zinc-500">
                 Zone Locks (Z<sub>s</sub>) &amp; Physics
               </div>
               <div
                 className={`text-xl font-bold mt-1 inline-flex items-center gap-1.5 ${
                   simData.kpis_after.zone_violations === 0
-                    ? "text-emerald-700"
-                    : "text-rose-700"
+                    ? "text-teal-800"
+                    : "text-red-700"
                 }`}
               >
                 <CheckCircle2 className="w-5 h-5 shrink-0" />
                 {simData.kpis_after.zone_violations} viol.
               </div>
-              <div className="text-[11px] text-slate-500 mt-1 font-mono">
+              <div className="text-[11px] text-zinc-500 mt-1 font-mono">
                 Err {simData.kpis_after.flow_conservation_error.toExponential(1)} · ρ{" "}
                 {simData.kpis_after.spearman_cl_vs_static.toFixed(3)}
               </div>
             </div>
 
             {/* KPI 6: Barcode Quarantine */}
-            <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-sm flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-slate-500">
+            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="text-[11px] font-medium text-zinc-500">
                 Barcode Quarantine
               </div>
               <div
                 className={`text-xl font-bold mt-1 ${
                   simData.ingestion_summary.quarantined_rows > 0
-                    ? "text-amber-700"
-                    : "text-emerald-700"
+                    ? "text-amber-800"
+                    : "text-teal-800"
                 }`}
               >
                 {simData.ingestion_summary.quarantined_rows} rows
               </div>
-              <div className="text-[11px] text-slate-500 mt-1">
+              <div className="text-[11px] text-zinc-500 mt-1">
                 {(simData.ingestion_summary.unresolved_rate * 100).toFixed(1)}% held for review
               </div>
             </div>
@@ -1135,23 +1119,24 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             blockedAisles={params.blocked_aisles}
             loading={loading}
             onToggleBlockedAisle={onToggleBlockedAisle}
+            onOpenSimulator={onOpenSimulator}
           />
 
           {/* Top Effective Demand Families Strip (uses simData.top_families) */}
           {simData.top_families.length > 0 && (
-            <section className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4">
+            <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <h3 className="text-sm font-semibold text-zinc-900">
                     Top Effective Demand Families (Night {simData.target_night})
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-zinc-500">
                     Drives family sink loads w<sub>l</sub>(t) in the Physarum graph. Click Pre-warm to toggle β = 2.0× forecast boost.
                   </p>
                 </div>
                 {Object.keys(params.promo_family_multipliers ?? {}).length > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
-                    <Flame className="w-3.5 h-3.5 text-amber-600" />
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-800">
+                    <Flame className="w-3.5 h-3.5 text-amber-700" />
                     Active Promo:{" "}
                     {Object.entries(params.promo_family_multipliers)
                       .map(([k, v]) => `${k} (${v}×)`)
@@ -1178,14 +1163,14 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     return (
                       <div
                         key={fam.family_id}
-                        className={`rounded-lg border p-2.5 text-xs transition-colors ${
+                        className={`rounded-md border p-2.5 text-xs transition-colors ${
                           isBoosted
-                            ? "bg-amber-50/70 border-amber-300"
-                            : "bg-slate-50/70 border-slate-200/80"
+                            ? "bg-amber-50/50 border-amber-300"
+                            : "bg-zinc-50/70 border-zinc-200"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1 mb-1.5">
-                          <span className="font-mono font-bold text-slate-900">
+                          <span className="font-mono font-bold text-zinc-900">
                             {fam.family_id}
                           </span>
                           <button
@@ -1194,22 +1179,22 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                             onClick={() => triggerQuickPromo(fam.family_id)}
                             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
                               isBoosted
-                                ? "bg-amber-600 text-white border-amber-700"
-                                : "bg-white text-slate-600 border-slate-200 hover:border-slate-400"
+                                ? "bg-amber-700 text-white border-amber-800"
+                                : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400"
                             }`}
                           >
                             {isBoosted ? "β=2× On" : "2× Boost"}
                           </button>
                         </div>
-                        <div className="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden mb-1">
+                        <div className="w-full h-1.5 bg-zinc-200 rounded-full overflow-hidden mb-1">
                           <div
                             className={`h-full rounded-full ${
-                              isBoosted ? "bg-amber-500" : "bg-cyan-600"
+                              isBoosted ? "bg-amber-700" : "bg-teal-700"
                             }`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>
-                        <div className="text-[11px] text-slate-500 font-mono">
+                        <div className="text-[11px] text-zinc-500 font-mono">
                           {fam.effective_picks.toFixed(1)} eff. picks
                         </div>
                       </div>
@@ -1223,13 +1208,13 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
           {/* Bottom Split: Supervisor Relocation Checklist + Barcode Quarantine */}
           <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* slotting_moves.csv */}
-            <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200/90 shadow-sm p-4 flex flex-col">
+            <div className="lg:col-span-2 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 flex flex-col">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <h3 className="text-sm font-semibold text-zinc-900">
                     Aisle-Ordered Relocation Checklist (slotting_moves.csv)
                   </h3>
-                  <p className="text-xs text-slate-500 tabular-nums">
+                  <p className="text-xs text-zinc-500 tabular-nums">
                     Click any row to trace vector on floor map · Solver:{" "}
                     {(
                       simData.kpis_after.physarum_runtime_ms +
@@ -1243,7 +1228,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     <button
                       type="button"
                       onClick={() => setPendingRejected(new Set(serverRejectedSet))}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 border border-slate-200"
+                      className="px-2.5 py-1.5 rounded-md text-xs font-medium text-zinc-600 hover:bg-zinc-100 border border-zinc-200"
                     >
                       Reset
                     </button>
@@ -1254,10 +1239,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     onClick={() =>
                       void onApplyOverrides(Array.from(pendingRejected))
                     }
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
                       hasPendingOverrideChanges
-                        ? "bg-slate-900 text-white hover:bg-slate-800 shadow-sm"
-                        : "bg-slate-100 text-slate-400 cursor-not-allowed"
+                        ? "bg-zinc-900 text-white hover:bg-zinc-800 shadow-sm"
+                        : "bg-zinc-100 text-zinc-400 cursor-not-allowed"
                     }`}
                   >
                     Apply Overrides ({pendingRejected.size} rejected)
@@ -1265,7 +1250,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   <button
                     type="button"
                     onClick={downloadMovesCsv}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-zinc-50 text-teal-800 border border-zinc-200 hover:bg-zinc-100"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Export CSV
@@ -1275,7 +1260,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
 
               {/* Filter & Search Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-[11px] font-medium">
+                <div className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium">
                   {(
                     [
                       { id: "all", label: `All (${simData.moves.length})` },
@@ -1291,10 +1276,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       key={f.id}
                       type="button"
                       onClick={() => setMoveFilter(f.id)}
-                      className={`px-2 py-1 rounded-md transition-colors ${
+                      className={`px-2 py-1 rounded-[5px] transition-colors ${
                         moveFilter === f.id
-                          ? "bg-white text-slate-900 shadow-sm font-semibold"
-                          : "text-slate-600 hover:text-slate-900"
+                          ? "bg-white text-zinc-900 shadow-sm font-semibold"
+                          : "text-zinc-600 hover:text-zinc-900"
                       }`}
                     >
                       {f.label}
@@ -1303,20 +1288,20 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </div>
 
                 <div className="relative w-full sm:w-52">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={moveQuery}
                     onChange={(e) => setMoveQuery(e.target.value)}
                     placeholder="Filter SKU or slot…"
-                    className="w-full pl-8 pr-2.5 py-1 rounded-lg border border-slate-200 text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                    className="w-full pl-8 pr-2.5 py-1 rounded-md border border-zinc-200 text-xs bg-zinc-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/20"
                   />
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-72 overflow-y-auto border border-slate-200/80 rounded-lg telemetry-scroll">
+              <div className="overflow-x-auto max-h-72 overflow-y-auto border border-zinc-200 rounded-md telemetry-scroll">
                 <table className="w-full text-xs text-left tabular-nums">
-                  <thead className="bg-slate-50 text-slate-600 sticky top-0 border-b border-slate-200">
+                  <thead className="bg-zinc-50 text-zinc-600 sticky top-0 border-b border-zinc-200">
                     <tr>
                       <th className="py-2 px-2.5">Approve</th>
                       <th className="py-2 px-2">Aisle</th>
@@ -1327,7 +1312,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       <th className="py-2 px-2 text-right">Net H-Gain</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-zinc-100">
                     {filteredMoves.map((m) => {
                       const isRejected = pendingRejected.has(m.move_seq);
                       const isSelected = selectedMove?.move_seq === m.move_seq;
@@ -1339,10 +1324,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                           }
                           className={`cursor-pointer transition-colors ${
                             isSelected
-                              ? "bg-violet-50/90"
+                              ? "bg-teal-50/70"
                               : isRejected
-                              ? "bg-slate-50/70 opacity-55"
-                              : "hover:bg-slate-50"
+                              ? "bg-zinc-50/70 opacity-55"
+                              : "hover:bg-zinc-50"
                           }`}
                         >
                           <td
@@ -1354,18 +1339,18 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                               aria-label={`Approve move ${m.move_seq} for ${m.sku_id}`}
                               checked={!isRejected}
                               onChange={() => handleToggleMoveReject(m.move_seq)}
-                              className="accent-emerald-600 w-3.5 h-3.5 cursor-pointer"
+                              className="accent-teal-700 w-3.5 h-3.5 cursor-pointer"
                             />
                           </td>
-                          <td className="py-1.5 px-2 font-mono font-semibold text-slate-700">
+                          <td className="py-1.5 px-2 font-mono font-semibold text-zinc-700">
                             A{String(m.aisle_order).padStart(2, "0")}
                           </td>
                           <td className="py-1.5 px-2">
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                                 m.action_type === "PAIRWISE_SWAP"
-                                  ? "bg-cyan-50 text-cyan-800 border border-cyan-200/70"
-                                  : "bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+                                  ? "bg-zinc-100 text-zinc-800 border-zinc-200"
+                                  : "bg-teal-50 text-teal-800 border-teal-200"
                               }`}
                             >
                               {m.action_type === "PAIRWISE_SWAP"
@@ -1373,16 +1358,16 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                                 : "MOVE (1)"}
                             </span>
                           </td>
-                          <td className="py-1.5 px-2 font-mono font-semibold text-slate-900">
+                          <td className="py-1.5 px-2 font-mono font-semibold text-zinc-900">
                             {m.sku_id}
                           </td>
-                          <td className="py-1.5 px-2 font-mono text-[11px] text-slate-700">
+                          <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-700">
                             {m.from_slot_id} → {m.to_slot_id}
                           </td>
-                          <td className="py-1.5 px-2 font-mono text-slate-600">
+                          <td className="py-1.5 px-2 font-mono text-zinc-600">
                             {m.swap_partner_sku_id ?? "—"}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono text-emerald-700 font-semibold">
+                          <td className="py-1.5 px-2 text-right font-mono text-teal-800 font-semibold">
                             +{m.projected_horizon_saving.toFixed(2)}
                           </td>
                         </tr>
@@ -1390,7 +1375,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     })}
                     {filteredMoves.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                        <td colSpan={7} className="py-8 text-center text-zinc-500">
                           {simData.moves.length === 0
                             ? "No moves exceeded hysteresis threshold (λ + ε)."
                             : "No moves match current filter."}
@@ -1403,19 +1388,19 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             </div>
 
             {/* Supervisor Quarantine Queue */}
-            <div className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4 flex flex-col">
+            <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 flex flex-col">
               <div className="flex items-center justify-between gap-2 mb-1.5">
                 <div className="flex items-center gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-600" />
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <ShieldAlert className="w-4 h-4 text-amber-700" />
+                  <h3 className="text-sm font-semibold text-zinc-900">
                     Barcode Quarantine Queue
                   </h3>
                 </div>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200">
                   Never Guessed
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mb-2.5 tabular-nums">
+              <p className="text-xs text-zinc-500 mb-2.5 tabular-nums">
                 Deterministic join:{" "}
                 <strong>
                   {simData.ingestion_summary.valid_order_lines.toLocaleString()}
@@ -1433,8 +1418,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     onClick={() => setQuarantineReasonFilter("ALL")}
                     className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
                       quarantineReasonFilter === "ALL"
-                        ? "bg-slate-900 text-white border-slate-900"
-                        : "bg-slate-50 text-slate-600 border-slate-200"
+                        ? "bg-zinc-900 text-white border-zinc-900"
+                        : "bg-zinc-50 text-zinc-600 border-zinc-200"
                     }`}
                   >
                     Sample ({simData.ingestion_summary.quarantine_sample.length})
@@ -1446,8 +1431,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       onClick={() => setQuarantineReasonFilter(reason)}
                       className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
                         quarantineReasonFilter === reason
-                          ? "bg-amber-600 text-white border-amber-700"
-                          : "bg-amber-50 text-amber-900 border-amber-200"
+                          ? "bg-amber-700 text-white border-amber-800"
+                          : "bg-zinc-50 text-zinc-700 border-zinc-200"
                       }`}
                     >
                       {reason} ({count})
@@ -1456,27 +1441,27 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </div>
               )}
 
-              <div className="overflow-y-auto max-h-64 border border-slate-200/80 rounded-lg telemetry-scroll">
+              <div className="overflow-y-auto max-h-64 border border-zinc-200 rounded-md telemetry-scroll">
                 <table className="w-full text-[11px] text-left tabular-nums">
-                  <thead className="bg-amber-50/90 text-amber-950 sticky top-0 border-b border-amber-200/70">
+                  <thead className="bg-zinc-50 text-zinc-600 sticky top-0 border-b border-zinc-200">
                     <tr>
                       <th className="py-1.5 px-2">Order</th>
                       <th className="py-1.5 px-2">Raw SKU / Slot</th>
                       <th className="py-1.5 px-2">Reason</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-zinc-100">
                     {filteredQuarantine.slice(0, 25).map((q) => (
-                      <tr key={q.row_index} className="hover:bg-slate-50">
-                        <td className="py-1.5 px-2 font-mono text-slate-800">
+                      <tr key={q.row_index} className="hover:bg-zinc-50">
+                        <td className="py-1.5 px-2 font-mono text-zinc-800">
                           {q.order_id}
                         </td>
-                        <td className="py-1.5 px-2 font-mono text-slate-600">
+                        <td className="py-1.5 px-2 font-mono text-zinc-600">
                           {q.raw_sku_id || "<empty>"} /{" "}
                           {q.raw_slot_id || "<empty>"}
                         </td>
                         <td className="py-1.5 px-2">
-                          <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-mono text-[10px] font-medium">
+                          <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-800 font-mono text-[10px] font-medium">
                             {q.reason}
                           </span>
                         </td>
@@ -1484,7 +1469,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     ))}
                     {filteredQuarantine.length === 0 && (
                       <tr>
-                        <td colSpan={3} className="py-8 text-center text-slate-500">
+                        <td colSpan={3} className="py-8 text-center text-zinc-500">
                           Zero unresolved rows in this batch.
                         </td>
                       </tr>

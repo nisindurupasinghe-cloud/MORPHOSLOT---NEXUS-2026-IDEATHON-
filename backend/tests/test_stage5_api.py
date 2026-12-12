@@ -113,3 +113,45 @@ def test_spa_root_serves_frontend_bundle() -> None:
     assert r_root.status_code == 200
     assert "MORPHOSLOT" in r_root.text
 
+
+def test_simulate_timeline_and_sshape_race_endpoint() -> None:
+    r_tl = client.post(
+        "/api/simulate-timeline",
+        json={
+            "seed": 42,
+            "num_skus": 600,
+            "num_nights": 10,
+            "seasonal_flip_night": 5,
+            "orders_per_night": 80,
+            "missing_id_rate": 0.03,
+            "move_budget": 15,
+            "blocked_aisles": [10],
+        },
+    )
+    assert r_tl.status_code == 200
+    body = r_tl.json()
+    assert body["data_source"] == "SYNTHETIC_CALIBRATED_GENERATOR"
+    assert len(body["frames"]) == 10
+    assert len(body["layout"]["bay_node_ids"]) == 240
+    assert len(body["layout"]["nodes"]) == 301
+    for fr in body["frames"]:
+        assert fr["metrics"]["zone_violations"] == 0
+        assert fr["metrics"]["flow_conservation_error"] < 1e-9
+        assert len(fr["bay_costs"]) == 240
+        assert len(fr["bay_level_hot"]) == 240
+
+    assert len(body["sample_orders"]) > 0
+    order0 = body["sample_orders"][0]
+    for route_key in ("static_route", "morphoslot_route"):
+        rt = order0[route_key]
+        assert rt["distance_m"] > 0
+        assert len(rt["waypoints"]) >= 4
+        # Every waypoint segment must be strictly orthogonal
+        wps = rt["waypoints"]
+        for i in range(1, len(wps)):
+            dx = abs(wps[i][0] - wps[i - 1][0])
+            dy = abs(wps[i][1] - wps[i - 1][1])
+            assert dx < 1e-4 or dy < 1e-4
+        assert len(rt["stops"]) == order0["sku_count"]
+
+

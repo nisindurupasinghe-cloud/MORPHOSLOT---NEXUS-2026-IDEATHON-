@@ -278,3 +278,188 @@ def compute_spearman_cost_correlation(
     d_vals = [static_bay_distances[b] for b in bays]
     rho, _ = spearmanr(c_vals, d_vals)
     return round(float(rho) if not np.isnan(rho) else 0.0, 4)
+
+
+def build_order_sshape_route(
+    pick_items: Sequence[dict],
+    layout: WarehouseLayoutConfig,
+    blocked_aisles: Iterable[int] = (),
+) -> dict:
+    """Build an orthogonal aisle-following two-block S-shape route trace for one order.
+
+    Returns exact KPI distance_m (matching compute_order_sshape_distance),
+    orthogonal waypoints [[x, y], ...], polyline_length_m, and stops ordered by
+    traversal with cumulative distance ratios in [0, 1] for synchronized replay.
+    """
+    if not pick_items:
+        dock_pt = [round(float(layout.dock_x), 2), round(float(layout.dock_y), 2)]
+        return {
+            "distance_m": 0.0,
+            "polyline_length_m": 0.0,
+            "waypoints": [dock_pt, dock_pt],
+            "stops": [],
+        }
+
+    aisle_spacing = layout.width_m / layout.num_aisles
+    aisle_x = lambda a: float(aisle_spacing * (a - 0.5))
+    y_front = float(layout.cross_aisle_ys[0])  # 0.0
+    y_mid = float(layout.cross_aisle_ys[1])  # 40.0
+    y_back = float(layout.cross_aisle_ys[2])  # 80.0
+    dock_x = float(layout.dock_x)
+
+    exact_dist = compute_order_sshape_distance(
+        [(int(p["aisle_num"]), float(p["y_m"])) for p in pick_items],
+        layout,
+        blocked_aisles=blocked_aisles,
+    )
+
+    front_items: Dict[int, List[dict]] = defaultdict(list)
+    back_items: Dict[int, List[dict]] = defaultdict(list)
+    for item in pick_items:
+        a_num = int(item["aisle_num"])
+        ym = float(item["y_m"])
+        if ym <= y_mid:
+            front_items[a_num].append(item)
+        else:
+            back_items[a_num].append(item)
+
+    waypoints: List[Tuple[float, float]] = [(dock_x, y_front)]
+    stop_events: List[Tuple[int, dict]] = []  # (waypoint_index, item)
+
+    def _move_to(pt: Tuple[float, float]) -> None:
+        if waypoints and abs(waypoints[-1][0] - pt[0]) < 1e-6 and abs(waypoints[-1][1] - pt[1]) < 1e-6:
+            return
+        # Ensure purely orthogonal steps
+        lx, ly = waypoints[-1]
+        if abs(lx - pt[0]) > 1e-6 and abs(ly - pt[1]) > 1e-6:
+            waypoints.append((pt[0], ly))
+        waypoints.append(pt)
+
+    def _visit_items_along(x: float, items: Sequence[dict], ascending: bool) -> None:
+        ordered = sorted(items, key=lambda it: float(it["y_m"]), reverse=not ascending)
+        for it in ordered:
+            _move_to((x, float(it["y_m"])))
+            stop_events.append((len(waypoints) - 1, it))
+
+    if not back_items:
+        aisles = sorted(front_items.keys())
+        k = len(aisles)
+        if k == 1:
+            a0 = aisles[0]
+            x0 = aisle_x(a0)
+            _move_to((x0, y_front))
+            _visit_items_along(x0, front_items[a0], ascending=True)
+            _move_to((x0, y_front))
+        else:
+            for idx, a in enumerate(aisles):
+                xa = aisle_x(a)
+                is_last_odd = idx == k - 1 and k % 2 == 1
+                if idx % 2 == 0:
+                    _move_to((xa, y_front))
+                    _visit_items_along(xa, front_items[a], ascending=True)
+                    if is_last_odd:
+                        _move_to((xa, y_front))
+                    else:
+                        _move_to((xa, y_mid))
+                else:
+                    _move_to((xa, y_mid))
+                    _visit_items_along(xa, front_items[a], ascending=False)
+                    _move_to((xa, y_front))
+        _move_to((dock_x, y_front))
+    else:
+        back_aisles = sorted(back_items.keys())
+        kb = len(back_aisles)
+        entry_aisle = back_aisles[0]
+        exit_aisle = back_aisles[-1]
+
+        # Front-only aisles (and interior front aisles not on entry/exit) visited via front spurs
+        front_spur_aisles = sorted(
+            a for a in front_items.keys() if a not in (entry_aisle, exit_aisle)
+        )
+        left_spurs = [a for a in front_spur_aisles if a < entry_aisle]
+        right_spurs = [a for a in front_spur_aisles if a > entry_aisle]
+
+        # 1. Left-side front spurs before entering back block
+        for a in left_spurs:
+            xa = aisle_x(a)
+            _move_to((xa, y_front))
+            _visit_items_along(xa, front_items[a], ascending=True)
+            _move_to((xa, y_front))
+
+        # 2. Ascend entry_aisle through front block to y_mid
+        x_entry = aisle_x(entry_aisle)
+        _move_to((x_entry, y_front))
+        if entry_aisle in front_items:
+            _visit_items_along(x_entry, front_items[entry_aisle], ascending=True)
+        _move_to((x_entry, y_mid))
+
+        # 3. Traverse back block
+        if kb == 1:
+            _visit_items_along(x_entry, back_items[entry_aisle], ascending=True)
+            _move_to((x_entry, y_mid))
+            _move_to((x_entry, y_front))
+        else:
+            for idx, a in enumerate(back_aisles):
+                xa = aisle_x(a)
+                is_last_odd = idx == kb - 1 and kb % 2 == 1
+                if idx % 2 == 0:
+                    _move_to((xa, y_mid))
+                    _visit_items_along(xa, back_items[a], ascending=True)
+                    if is_last_odd:
+                        _move_to((xa, y_mid))
+                    else:
+                        _move_to((xa, y_back))
+                else:
+                    _move_to((xa, y_back))
+                    _visit_items_along(xa, back_items[a], ascending=False)
+                    _move_to((xa, y_mid))
+
+            # Descend exit_aisle back to y_front
+            x_exit = aisle_x(exit_aisle)
+            _move_to((x_exit, y_mid))
+            if exit_aisle in front_items and exit_aisle != entry_aisle:
+                _visit_items_along(x_exit, front_items[exit_aisle], ascending=False)
+            _move_to((x_exit, y_front))
+
+        # 4. Remaining front spurs after exiting back block
+        for a in right_spurs:
+            xa = aisle_x(a)
+            _move_to((xa, y_front))
+            _visit_items_along(xa, front_items[a], ascending=True)
+            _move_to((xa, y_front))
+
+        _move_to((dock_x, y_front))
+
+    # Compute cumulative lengths along waypoints
+    cum_lengths: List[float] = [0.0]
+    for i in range(1, len(waypoints)):
+        dx = waypoints[i][0] - waypoints[i - 1][0]
+        dy = waypoints[i][1] - waypoints[i - 1][1]
+        cum_lengths.append(cum_lengths[-1] + float(np.hypot(dx, dy)))
+
+    poly_len = cum_lengths[-1] if cum_lengths[-1] > 1e-9 else 1.0
+    ordered_stops = []
+    for seq_idx, (wp_idx, it) in enumerate(stop_events, start=1):
+        ordered_stops.append(
+            {
+                "seq": seq_idx,
+                "sku_id": str(it["sku_id"]),
+                "slot_id": str(it["slot_id"]),
+                "bay_node_id": str(it["bay_node_id"]),
+                "aisle_num": int(it["aisle_num"]),
+                "x_m": round(float(it["x_m"]), 2),
+                "y_m": round(float(it["y_m"]), 2),
+                "level": str(it["level"]),
+                "zone_type": str(it["zone_type"]),
+                "temp_zone": str(it.get("temp_zone", "AMBIENT")),
+                "expiry_sensitive": bool(it.get("expiry_sensitive", False)),
+                "cum_dist_ratio": round(cum_lengths[wp_idx] / poly_len, 4),
+            }
+        )
+
+    return {
+        "distance_m": round(float(exact_dist), 2),
+        "polyline_length_m": round(float(cum_lengths[-1]), 2),
+        "waypoints": [[round(x, 2), round(y, 2)] for x, y in waypoints],
+        "stops": ordered_stops,
+    }

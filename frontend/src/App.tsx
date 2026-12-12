@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
+  Box,
   CheckCircle2,
   FileText,
   Info,
@@ -10,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { DisclosuresTab } from "./components/DisclosuresTab";
+import { FloorSimulatorTab } from "./components/FloorSimulatorTab";
 import { NatureMilpTab } from "./components/NatureMilpTab";
 import { SidecarTab } from "./components/SidecarTab";
 import { StressLabTab } from "./components/StressLabTab";
@@ -18,14 +20,17 @@ import {
   HealthResponse,
   LiveSimParams,
   LiveSimResponse,
+  TimelineSimParams,
+  TimelineSimResponse,
   ToastMessage,
   UploadedCsvBundle,
 } from "./types";
 
-type TabId = "sidecar" | "stress" | "nature" | "disclosures";
+type TabId = "sidecar" | "simulator" | "stress" | "nature" | "disclosures";
 
 const TAB_HASH: Record<TabId, string> = {
   sidecar: "#sidecar",
+  simulator: "#simulator",
   stress: "#benchmark",
   nature: "#nature",
   disclosures: "#disclosures",
@@ -33,6 +38,7 @@ const TAB_HASH: Record<TabId, string> = {
 
 function parseHashTab(): TabId {
   const h = window.location.hash.toLowerCase();
+  if (h === "#simulator") return "simulator";
   if (h === "#benchmark" || h === "#stress") return "stress";
   if (h === "#nature" || h === "#milp") return "nature";
   if (h === "#disclosures") return "disclosures";
@@ -60,11 +66,38 @@ export const DEFAULT_PARAMS: LiveSimParams = {
   promo_family_multipliers: {},
 };
 
+export const DEFAULT_TIMELINE_PARAMS: TimelineSimParams = {
+  seed: 42,
+  num_skus: 2000,
+  num_nights: 20,
+  seasonal_flip_night: 10,
+  orders_per_night: 240,
+  missing_id_rate: 0.03,
+  demand_multiplier: 1.0,
+  move_budget: 25,
+  horizon_nights: 7,
+  move_cost_lambda: 4.0,
+  hysteresis_epsilon: 1.5,
+  mu: 0.22,
+  gamma: 1.6,
+  kappa: 0.35,
+  blocked_aisles: [],
+};
+
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>(() => parseHashTab());
   const [params, setParams] = useState<LiveSimParams>(DEFAULT_PARAMS);
   const [simData, setSimData] = useState<LiveSimResponse | null>(null);
   const [uploadedFiles, setUploadedFiles] = useState<UploadedCsvBundle | null>(null);
+
+  const [timelineParams, setTimelineParams] = useState<TimelineSimParams>(
+    DEFAULT_TIMELINE_PARAMS
+  );
+  const [timelineData, setTimelineData] = useState<TimelineSimResponse | null>(
+    null
+  );
+  const [timelineLoading, setTimelineLoading] = useState<boolean>(false);
+  const [timelineError, setTimelineError] = useState<string | null>(null);
 
   const [benchmark, setBenchmark] = useState<BenchmarkResponse | null>(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState<boolean>(true);
@@ -78,6 +111,7 @@ export const App: React.FC = () => {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const simAbortRef = useRef<AbortController | null>(null);
+  const timelineAbortRef = useRef<AbortController | null>(null);
 
   const notify = useCallback((tone: ToastMessage["tone"], text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -298,6 +332,58 @@ export const App: React.FC = () => {
     [simData, notify]
   );
 
+  const runTimelineSimulation = useCallback(
+    async (overrideParams?: TimelineSimParams) => {
+      const payload = overrideParams ?? timelineParams;
+      timelineAbortRef.current?.abort();
+      const controller = new AbortController();
+      timelineAbortRef.current = controller;
+
+      setTimelineLoading(true);
+      setTimelineError(null);
+      try {
+        const res = await fetch("/api/simulate-timeline", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const msg = await res.text();
+          throw new Error(msg || `HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as TimelineSimResponse;
+        setTimelineData(data);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const message =
+          err instanceof Error ? err.message : "Timeline simulation failed";
+        setTimelineError(message);
+      } finally {
+        if (timelineAbortRef.current === controller) {
+          setTimelineLoading(false);
+        }
+      }
+    },
+    [timelineParams]
+  );
+
+  const handleOpenInSimulator = useCallback(() => {
+    const next: TimelineSimParams = {
+      ...DEFAULT_TIMELINE_PARAMS,
+      seed: params.seed,
+      demand_multiplier: params.demand_multiplier,
+      missing_id_rate: params.missing_id_rate,
+      move_budget: params.move_budget,
+      blocked_aisles: params.blocked_aisles,
+    };
+    setTimelineParams(next);
+    switchTab("simulator");
+    void runTimelineSimulation(next);
+  }, [params, switchTab, runTimelineSimulation]);
+
   const handleLoadScenario = useCallback(
     (partial: Partial<LiveSimParams>, label: string) => {
       const next: LiveSimParams = {
@@ -320,11 +406,23 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Auto-load timeline when Floor Simulator tab is opened for the first time
+  useEffect(() => {
+    if (activeTab === "simulator" && !timelineData && !timelineLoading && !timelineError) {
+      void runTimelineSimulation(timelineParams);
+    }
+  }, [activeTab, timelineData, timelineLoading, timelineError, runTimelineSimulation, timelineParams]);
+
   const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
     {
       id: "sidecar",
       label: "Live Sidecar",
       icon: <Layers className="w-4 h-4" />,
+    },
+    {
+      id: "simulator",
+      label: "Floor Simulator",
+      icon: <Box className="w-4 h-4" />,
     },
     {
       id: "stress",
@@ -346,64 +444,64 @@ export const App: React.FC = () => {
   const isCsvActive = simData?.data_source === "USER_UPLOADED_CSV";
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] text-slate-900 flex flex-col">
-      {/* Executive Obsidian Header */}
-      <header className="sticky top-0 z-30 bg-[#090D16] text-white border-b border-white/10 shadow-sm">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3 pb-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#F6F7F8] text-zinc-900 flex flex-col">
+      {/* Precision Architectural Top Bar */}
+      <header className="sticky top-0 z-30 bg-white border-b border-zinc-200">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3 pb-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
           {/* Brand */}
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 border border-emerald-400/35 flex items-center justify-center shadow-inner">
+            <div className="w-8 h-8 rounded-md bg-[#111318] flex items-center justify-center shrink-0">
               <svg
                 viewBox="0 0 28 28"
-                className="w-5 h-5"
+                className="w-4 h-4"
                 fill="none"
                 aria-hidden="true"
               >
                 <path
                   d="M6 20L14 7L22 20M14 7V22M6 20H22"
-                  stroke="#10B981"
+                  stroke="#2DD4BF"
                   strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
-                <circle cx="14" cy="7" r="2.5" fill="#06B6D4" />
-                <circle cx="6" cy="20" r="2.2" fill="#10B981" />
-                <circle cx="22" cy="20" r="2.2" fill="#10B981" />
+                <circle cx="14" cy="7" r="2.3" fill="#FFFFFF" />
+                <circle cx="6" cy="20" r="2.1" fill="#2DD4BF" />
+                <circle cx="22" cy="20" r="2.1" fill="#2DD4BF" />
               </svg>
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-[15px] font-bold tracking-tight text-white">
+                <h1 className="text-[15px] font-bold tracking-tight text-zinc-900">
                   MORPHOSLOT
                 </h1>
-                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200">
                   Team Fade · NEXUS 2026
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-zinc-500">
                 Physarum-Inspired Adaptive Slotting Sidecar · ~8,000 m² · ~4,000 SKUs
               </p>
             </div>
           </div>
 
-          {/* Telemetry & Provenance Pills */}
+          {/* Quiet Telemetry & Provenance Pills */}
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-md border tabular-nums ${
                 healthStatus === "ok"
-                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
+                  ? "bg-zinc-50 text-zinc-700 border-zinc-200"
                   : healthStatus === "connecting"
-                  ? "bg-slate-800 text-slate-300 border-slate-700"
-                  : "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                  ? "bg-zinc-50 text-zinc-500 border-zinc-200"
+                  : "bg-red-50 text-red-800 border-red-200"
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
                   healthStatus === "ok"
-                    ? "bg-emerald-400 animate-pulse"
+                    ? "bg-teal-700"
                     : healthStatus === "connecting"
-                    ? "bg-slate-400"
-                    : "bg-rose-400"
+                    ? "bg-zinc-400"
+                    : "bg-red-700"
                 }`}
               />
               {healthStatus === "ok"
@@ -413,13 +511,7 @@ export const App: React.FC = () => {
                 : "API Offline"}
             </span>
 
-            <span
-              className={`text-[11px] font-medium px-2.5 py-1 rounded-md border ${
-                isCsvActive
-                  ? "bg-cyan-500/15 text-cyan-300 border-cyan-400/30"
-                  : "bg-amber-500/10 text-amber-300 border-amber-400/25"
-              }`}
-            >
+            <span className="text-[11px] font-medium px-2.5 py-1 rounded-md border border-zinc-200 bg-zinc-50 text-zinc-700">
               {isCsvActive
                 ? "Active Input: Uploaded WMS CSVs"
                 : "Calibrated Synthetic Data (~8,000 m²)"}
@@ -444,11 +536,11 @@ export const App: React.FC = () => {
                 onClick={() => switchTab(t.id)}
                 className={`relative inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap transition-colors border-b-2 ${
                   isActive
-                    ? "border-emerald-400 text-white bg-white/[0.04]"
-                    : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]"
+                    ? "border-teal-700 text-zinc-900"
+                    : "border-transparent text-zinc-500 hover:text-zinc-900"
                 }`}
               >
-                <span className={isActive ? "text-emerald-400" : "text-slate-400"}>
+                <span className={isActive ? "text-teal-700" : "text-zinc-400"}>
                   {t.icon}
                 </span>
                 {t.label}
@@ -473,7 +565,18 @@ export const App: React.FC = () => {
             onUploadCsvs={handleUploadCsvs}
             onApplyOverrides={handleApplyOverrides}
             onToggleBlockedAisle={handleToggleBlockedAisle}
+            onOpenSimulator={handleOpenInSimulator}
             onNotify={notify}
+          />
+        )}
+        {activeTab === "simulator" && (
+          <FloorSimulatorTab
+            timeline={timelineData}
+            params={timelineParams}
+            loading={timelineLoading}
+            error={timelineError}
+            onParamsChange={setTimelineParams}
+            onRunTimeline={runTimelineSimulation}
           />
         )}
         {activeTab === "stress" && (
@@ -497,12 +600,12 @@ export const App: React.FC = () => {
       </main>
 
       {/* Subtle Footer */}
-      <footer className="border-t border-slate-200/80 bg-white/70 py-3 px-4 sm:px-6 text-[11px] text-slate-500">
+      <footer className="border-t border-zinc-200 bg-white py-3 px-4 sm:px-6 text-[11px] text-zinc-500">
         <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>
             MORPHOSLOT · Coupled Physarum Conductance &amp; Deterministic Constrained Slotting · Team Fade
           </span>
-          <span className="font-mono text-[10px] text-slate-400">
+          <span className="font-mono text-[10px] text-zinc-400">
             Zero-worker-tracking · Hard Z_s locks · Fixed S-shape routing
           </span>
         </div>
@@ -517,21 +620,21 @@ export const App: React.FC = () => {
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className={`pointer-events-auto flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg shadow-lg border text-xs font-medium backdrop-blur-sm ${
+              className={`pointer-events-auto flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg shadow-md border text-xs font-medium bg-[#12151B] text-zinc-100 ${
                 toast.tone === "success"
-                  ? "bg-slate-900/95 text-emerald-300 border-emerald-500/40"
+                  ? "border-teal-600/60"
                   : toast.tone === "error"
-                  ? "bg-rose-950/95 text-rose-200 border-rose-500/40"
-                  : "bg-slate-900/95 text-cyan-200 border-cyan-500/40"
+                  ? "border-red-600/60"
+                  : "border-zinc-700"
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
                 {toast.tone === "success" ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
                 ) : toast.tone === "error" ? (
-                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
                 ) : (
-                  <Info className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <Info className="w-4 h-4 text-zinc-300 shrink-0" />
                 )}
                 <span className="truncate">{toast.text}</span>
               </div>
@@ -541,7 +644,7 @@ export const App: React.FC = () => {
                 onClick={() =>
                   setToasts((prev) => prev.filter((t) => t.id !== toast.id))
                 }
-                className="text-slate-400 hover:text-white shrink-0"
+                className="text-zinc-400 hover:text-white shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

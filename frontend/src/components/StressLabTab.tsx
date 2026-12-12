@@ -37,32 +37,32 @@ const ARM_META: Record<
   A_STATIC_ABC: {
     short: "A · Static ABC",
     label: "Arm A: Static ABC",
-    color: "#94A3B8",
+    color: "#A1A1AA",
   },
   B_COI: {
     short: "B · COI",
     label: "Arm B: Demand COI",
-    color: "#64748B",
+    color: "#52525B",
   },
   C1_FIXED_DIJ: {
     short: "C1 · Fixed Dij=1",
     label: "Arm C1: Fixed Dij=1",
-    color: "#0284C7",
+    color: "#71717A",
   },
   C2_NO_DECAY: {
     short: "C2 · μ=0",
     label: "Arm C2: No Decay (μ=0)",
-    color: "#6366F1",
+    color: "#64748B",
   },
   C3_SHUFFLED: {
     short: "C3 · Shuffled",
     label: "Arm C3: Shuffled",
-    color: "#F59E0B",
+    color: "#B45309",
   },
   D_MORPHOSLOT: {
     short: "D · MORPHOSLOT",
     label: "Arm D: MORPHOSLOT",
-    color: "#10B981",
+    color: "#0F766E",
   },
 };
 
@@ -86,9 +86,9 @@ const DarkChartTooltip: React.FC<{
 }> = ({ active, payload, label, labelPrefix = "", unit = "" }) => {
   if (!active || !payload || payload.length === 0) return null;
   return (
-    <div className="rounded-lg bg-slate-950/95 border border-slate-700/90 px-3 py-2 text-[11px] text-slate-200 shadow-xl backdrop-blur-md tabular-nums">
+    <div className="rounded-md bg-[#12151B] border border-zinc-700 px-3 py-2 text-[11px] text-zinc-200 shadow-lg tabular-nums">
       {label !== undefined && label !== "" && (
-        <div className="font-mono font-semibold text-white mb-1 border-b border-slate-800 pb-1">
+        <div className="font-mono font-semibold text-white mb-1 border-b border-zinc-800 pb-1">
           {labelPrefix}
           {label}
         </div>
@@ -96,10 +96,10 @@ const DarkChartTooltip: React.FC<{
       <div className="space-y-0.5">
         {payload.map((entry, idx) => (
           <div key={idx} className="flex items-center justify-between gap-4">
-            <span className="inline-flex items-center gap-1.5 text-slate-300">
+            <span className="inline-flex items-center gap-1.5 text-zinc-300">
               <span
                 className="w-2 h-2 rounded-full inline-block"
-                style={{ backgroundColor: entry.color || "#10B981" }}
+                style={{ backgroundColor: entry.color || "#0F766E" }}
               />
               {entry.name}
             </span>
@@ -232,19 +232,19 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
     <div className="space-y-5 tabular-nums">
       {/* Dynamic Kill Criterion Banner */}
       <div
-        className={`rounded-xl border p-4 flex items-start gap-3 ${
+        className={`rounded-lg border border-zinc-200 bg-white border-l-4 p-4 flex items-start gap-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)] ${
           paired_benchmark.kill_criterion.triggered
-            ? "bg-amber-50/90 border-amber-200 text-amber-950"
-            : "bg-emerald-50/90 border-emerald-200 text-emerald-950"
+            ? "border-l-amber-700 text-zinc-800"
+            : "border-l-teal-700 text-zinc-800"
         }`}
       >
         {paired_benchmark.kill_criterion.triggered ? (
           <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
         ) : (
-          <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+          <CheckCircle2 className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
         )}
         <div className="text-xs leading-relaxed space-y-1">
-          <div className="font-semibold text-sm">
+          <div className="font-semibold text-sm text-zinc-900">
             Pre-Committed Kill Criterion ({paired_benchmark.metadata.n_seeds} Paired Seeds ·{" "}
             {paired_benchmark.metadata.num_skus.toLocaleString()} SKUs · M ={" "}
             {paired_benchmark.metadata.move_budget}/night):{" "}
@@ -254,11 +254,11 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                 : "Passed"}
             </span>
           </div>
-          <p>{paired_benchmark.kill_criterion.note}</p>
+          <p className="text-zinc-600">{paired_benchmark.kill_criterion.note}</p>
           {armD && armA && armB && armC1 && wA && wB && (
-            <p className="text-amber-900">
+            <p className="text-zinc-700">
               <strong>Measured KPI 1 vs. KPI 4 Trade-Off:</strong> MORPHOSLOT (Arm D,{" "}
-              <code className="font-mono font-semibold">
+              <code className="font-mono font-semibold text-zinc-900">
                 {armD.median_pick_distance_m.toFixed(2)} m
               </code>
               ) outperforms Static ABC (
@@ -297,17 +297,17 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
       </div>
 
       {/* Scenario Testing Matrix */}
-      <section className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4">
+      <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-sm font-semibold text-zinc-900">
               Scenario Testing Matrix: Normal Conditions vs. Stress / Exception Cases
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-500">
               NEXUS Round 2 Evaluation: Input · Fair Baselines (Static ABC &amp; COI) · Result &amp; Metric · Click Load to inspect live on floor map
             </p>
           </div>
-          <span className="text-[11px] font-mono text-slate-400">
+          <span className="text-[11px] font-mono text-zinc-400">
             Generated {benchmark.generated_at_utc}
           </span>
         </div>
@@ -324,31 +324,31 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
             return (
               <div
                 key={sc.id}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-3 text-xs"
+                className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-4 flex flex-col justify-between gap-3 text-xs"
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="font-semibold text-slate-900 text-[13px]">
+                    <div className="font-semibold text-zinc-900 text-[13px]">
                       {sc.label}
                     </div>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-mono text-[10px] font-bold shrink-0">
+                    <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-mono text-[10px] font-bold shrink-0">
                       {formatDeltaPct(sc.delta_vs_static_pct)} ABC
                     </span>
                   </div>
 
                   {/* Input pill strip */}
                   <div className="flex flex-wrap gap-1.5 text-[11px]">
-                    <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-mono">
+                    <span className="px-2 py-0.5 rounded bg-white border border-zinc-200 text-zinc-700 font-mono">
                       {sc.input_summary.num_skus.toLocaleString()} SKUs
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-mono">
+                    <span className="px-2 py-0.5 rounded bg-white border border-zinc-200 text-zinc-700 font-mono">
                       {sc.input_summary.orders_per_night} orders/n
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-mono">
+                    <span className="px-2 py-0.5 rounded bg-white border border-zinc-200 text-zinc-700 font-mono">
                       {sc.input_summary.missing_id_rate_pct}% bad IDs
                     </span>
                     {sc.input_summary.blocked_aisles.length > 0 && (
-                      <span className="px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700 font-mono font-semibold">
+                      <span className="px-2 py-0.5 rounded bg-red-50 border border-red-200 text-red-800 font-mono font-semibold">
                         Blocked: A
                         {sc.input_summary.blocked_aisles.join(", A")}
                       </span>
@@ -356,9 +356,9 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                   </div>
 
                   {/* Side-by-side comparison table */}
-                  <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                  <div className="bg-white rounded-md border border-zinc-200 overflow-hidden">
                     <table className="w-full text-[11px]">
-                      <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                      <thead className="bg-zinc-50 text-zinc-500 border-b border-zinc-200">
                         <tr>
                           <th className="py-1.5 px-2.5 text-left">Method</th>
                           <th className="py-1.5 px-2 text-right">Walk (m)</th>
@@ -366,9 +366,9 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                           <th className="py-1.5 px-2.5 text-right">Perish</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 font-mono whitespace-nowrap">
+                      <tbody className="divide-y divide-zinc-100 font-mono whitespace-nowrap">
                         <tr>
-                          <td className="py-1.5 px-2.5 font-sans text-slate-600">
+                          <td className="py-1.5 px-2.5 font-sans text-zinc-600">
                             Static ABC
                           </td>
                           <td className="py-1.5 px-2 text-right">
@@ -387,7 +387,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                           </td>
                         </tr>
                         <tr>
-                          <td className="py-1.5 px-2.5 font-sans text-slate-600">
+                          <td className="py-1.5 px-2.5 font-sans text-zinc-600">
                             Demand COI
                           </td>
                           <td className="py-1.5 px-2 text-right">
@@ -401,21 +401,21 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                           </td>
                         </tr>
                         <tr>
-                          <td className="py-1.5 px-2.5 font-sans text-slate-500">
+                          <td className="py-1.5 px-2.5 font-sans text-zinc-500">
                             C1 Fixed D<sub>ij</sub>
                           </td>
-                          <td className="py-1.5 px-2 text-right text-slate-600">
+                          <td className="py-1.5 px-2 text-right text-zinc-600">
                             {sc.ablation_c1.mean_pick_distance_m.toFixed(2)}
                           </td>
-                          <td className="py-1.5 px-2 text-right text-slate-600">
+                          <td className="py-1.5 px-2 text-right text-zinc-600">
                             {sc.ablation_c1.aisle_gini.toFixed(3)}
                           </td>
-                          <td className="py-1.5 px-2.5 text-right text-slate-400">
+                          <td className="py-1.5 px-2.5 text-right text-zinc-400">
                             —
                           </td>
                         </tr>
-                        <tr className="bg-emerald-50/70 font-semibold text-emerald-950">
-                          <td className="py-1.5 px-2.5 font-sans">
+                        <tr className="bg-teal-50/70 font-semibold text-zinc-900">
+                          <td className="py-1.5 px-2.5 font-sans text-teal-900">
                             MORPHOSLOT
                           </td>
                           <td className="py-1.5 px-2 text-right">
@@ -437,10 +437,10 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     </table>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600">
                     <span>
                       vs COI:{" "}
-                      <strong className="font-mono text-emerald-700">
+                      <strong className="font-mono text-teal-800">
                         {formatDeltaPct(sc.delta_vs_coi_pct)}
                       </strong>
                     </span>
@@ -452,7 +452,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     </span>
                     <span>
                       Viol:{" "}
-                      <strong className="font-mono text-emerald-700">
+                      <strong className="font-mono text-teal-800">
                         {sc.result_morphoslot.zone_violations}
                       </strong>
                     </span>
@@ -475,7 +475,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                       sc.label
                     )
                   }
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors"
                 >
                   Load in Live Sidecar
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -489,11 +489,11 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
       {/* Row 1 Charts: 30-Seed Paired Curve + KPI 1 vs KPI 4 / Perishable Trade-off */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Chart 1: 30-Seed Paired Pick Distance */}
-        <div className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4">
-          <h3 className="text-sm font-semibold text-slate-900 mb-0.5">
+        <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
+          <h3 className="text-sm font-semibold text-zinc-900 mb-0.5">
             30-Seed Paired Walk Distance (Static ABC vs. COI vs. MORPHOSLOT)
           </h3>
-          <p className="text-xs text-slate-500 mb-3">
+          <p className="text-xs text-zinc-500 mb-3">
             Exact paired evaluation across all n = {paired_benchmark.metadata.n_seeds} random seeds (lower meters/order is better)
           </p>
           <div className="h-72">
@@ -503,21 +503,21 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                   data={seedSeries}
                   margin={{ top: 10, right: 16, left: 4, bottom: 18 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
                   <XAxis
                     dataKey="seed"
-                    tick={{ fontSize: 11, fill: "#64748B" }}
+                    tick={{ fontSize: 11, fill: "#71717A" }}
                     label={{
                       value: "Paired Random Seed",
                       position: "insideBottom",
                       offset: -10,
                       fontSize: 11,
-                      fill: "#64748B",
+                      fill: "#71717A",
                     }}
                   />
                   <YAxis
                     domain={seedDomain}
-                    tick={{ fontSize: 11, fill: "#64748B" }}
+                    tick={{ fontSize: 11, fill: "#71717A" }}
                     unit=" m"
                     width={54}
                   />
@@ -529,7 +529,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     type="monotone"
                     dataKey="A_STATIC_ABC"
                     name="Static ABC"
-                    stroke="#94A3B8"
+                    stroke="#A1A1AA"
                     strokeWidth={1.8}
                     dot={false}
                   />
@@ -537,7 +537,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     type="monotone"
                     dataKey="B_COI"
                     name="Demand COI"
-                    stroke="#0284C7"
+                    stroke="#52525B"
                     strokeWidth={1.8}
                     dot={false}
                   />
@@ -545,7 +545,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     type="monotone"
                     dataKey="D_MORPHOSLOT"
                     name="MORPHOSLOT"
-                    stroke="#10B981"
+                    stroke="#0F766E"
                     strokeWidth={2.5}
                     dot={{ r: 2 }}
                   />
@@ -555,14 +555,14 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                   data={armRows}
                   margin={{ top: 10, right: 16, left: 4, bottom: 18 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
                   <XAxis dataKey="short" tick={{ fontSize: 10 }} />
                   <YAxis domain={[0, "auto"]} tick={{ fontSize: 11 }} unit=" m" />
                   <Tooltip content={<DarkChartTooltip unit=" m" />} />
                   <Bar
                     dataKey="median_pick_distance_m"
                     name="Median Walk (m)"
-                    fill="#10B981"
+                    fill="#0F766E"
                     radius={[4, 4, 0, 0]}
                   />
                 </BarChart>
@@ -572,21 +572,21 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
         </div>
 
         {/* Chart 2: KPI 1 vs KPI 4 Pareto / Perishable Golden Share */}
-        <div className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4">
+        <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-sm font-semibold text-zinc-900">
               {tradeoffView === "pareto"
                 ? "KPI 1 vs. KPI 4 Trade-Off (Walk Distance vs. Aisle Gini)"
                 : "Perishable Golden-Zone Share Across All 6 Arms (%)"}
             </h3>
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-[11px] font-medium">
+            <div className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium">
               <button
                 type="button"
                 onClick={() => setTradeoffView("pareto")}
-                className={`px-2 py-0.5 rounded-md ${
+                className={`px-2 py-0.5 rounded-[5px] ${
                   tradeoffView === "pareto"
-                    ? "bg-slate-900 text-white"
-                    : "text-slate-600"
+                    ? "bg-zinc-900 text-white"
+                    : "text-zinc-600"
                 }`}
               >
                 Gini Pareto
@@ -594,17 +594,17 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
               <button
                 type="button"
                 onClick={() => setTradeoffView("perishable")}
-                className={`px-2 py-0.5 rounded-md ${
+                className={`px-2 py-0.5 rounded-[5px] ${
                   tradeoffView === "perishable"
-                    ? "bg-slate-900 text-white"
-                    : "text-slate-600"
+                    ? "bg-zinc-900 text-white"
+                    : "text-zinc-600"
                 }`}
               >
                 Perishable %
               </button>
             </div>
           </div>
-          <p className="text-xs text-slate-500 mb-3">
+          <p className="text-xs text-zinc-500 mb-3">
             {tradeoffView === "pareto"
               ? "Bottom-left is optimal (shorter walk distance + lower aisle traffic concentration)"
               : "Share of high-velocity chilled/expiry SKUs placed in low-C_l golden/mid bays (0% baseline axis)"}
@@ -613,20 +613,20 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
             <ResponsiveContainer width="100%" height="100%">
               {tradeoffView === "pareto" ? (
                 <ScatterChart margin={{ top: 12, right: 18, left: 6, bottom: 20 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
                   <XAxis
                     type="number"
                     dataKey="median_aisle_gini"
                     name="Aisle Gini"
                     domain={["auto", "auto"]}
-                    tick={{ fontSize: 11, fill: "#64748B" }}
+                    tick={{ fontSize: 11, fill: "#71717A" }}
                     tickFormatter={(v: number) => v.toFixed(3)}
                     label={{
                       value: "Median Aisle Traffic Gini (lower = less crowded)",
                       position: "insideBottom",
                       offset: -12,
                       fontSize: 11,
-                      fill: "#64748B",
+                      fill: "#71717A",
                     }}
                   />
                   <YAxis
@@ -636,7 +636,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     domain={["auto", "auto"]}
                     unit=" m"
                     width={54}
-                    tick={{ fontSize: 11, fill: "#64748B" }}
+                    tick={{ fontSize: 11, fill: "#71717A" }}
                   />
                   <Tooltip
                     cursor={{ strokeDasharray: "3 3" }}
@@ -644,19 +644,19 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                       if (!active || !payload || payload.length === 0) return null;
                       const row = payload[0].payload as (typeof armRows)[number];
                       return (
-                        <div className="rounded-lg bg-slate-950/95 border border-slate-700 px-3 py-2 text-[11px] text-slate-200 shadow-xl tabular-nums">
+                        <div className="rounded-md bg-[#12151B] border border-zinc-700 px-3 py-2 text-[11px] text-zinc-200 shadow-lg tabular-nums">
                           <div className="font-semibold text-white mb-1">
                             {row.label}
                           </div>
                           <div>
                             Median Walk:{" "}
-                            <span className="font-mono font-semibold text-emerald-300">
+                            <span className="font-mono font-semibold text-teal-300">
                               {row.median_pick_distance_m.toFixed(2)} m
                             </span>
                           </div>
                           <div>
                             Aisle Gini:{" "}
-                            <span className="font-mono font-semibold text-cyan-300">
+                            <span className="font-mono font-semibold text-zinc-200">
                               {row.median_aisle_gini.toFixed(4)}
                             </span>
                           </div>
@@ -685,14 +685,14 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                   data={armRows}
                   margin={{ top: 10, right: 16, left: 0, bottom: 18 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
                   <XAxis
                     dataKey="short"
-                    tick={{ fontSize: 10, fill: "#64748B" }}
+                    tick={{ fontSize: 10, fill: "#71717A" }}
                   />
                   <YAxis
                     domain={[0, 40]}
-                    tick={{ fontSize: 11, fill: "#64748B" }}
+                    tick={{ fontSize: 11, fill: "#71717A" }}
                     unit="%"
                   />
                   <Tooltip content={<DarkChartTooltip unit="%" />} />
@@ -714,11 +714,11 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
 
       {/* Row 2 Charts: Degradation Curve + Move-Budget Sensitivity */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4">
-          <h3 className="text-sm font-semibold text-slate-900 mb-0.5">
+        <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
+          <h3 className="text-sm font-semibold text-zinc-900 mb-0.5">
             0%–30% Unresolved-Row (Bad Barcode) Degradation Curve
           </h3>
-          <p className="text-xs text-slate-500 mb-3">
+          <p className="text-xs text-zinc-500 mb-3">
             Quantifies demand-signal loss when ambiguous rows are quarantined rather than guessed (Seed 42)
           </p>
           <div className="h-64">
@@ -727,22 +727,22 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                 data={stress_suite.unresolved_row_degradation_curve}
                 margin={{ top: 10, right: 16, left: 4, bottom: 18 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
                 <XAxis
                   dataKey="missing_id_rate_pct"
-                  tick={{ fontSize: 11, fill: "#64748B" }}
+                  tick={{ fontSize: 11, fill: "#71717A" }}
                   tickFormatter={(v) => `${v}%`}
                   label={{
                     value: "Unresolved Barcode Rate (%)",
                     position: "insideBottom",
                     offset: -10,
                     fontSize: 11,
-                    fill: "#64748B",
+                    fill: "#71717A",
                   }}
                 />
                 <YAxis
                   domain={degDomain}
-                  tick={{ fontSize: 11, fill: "#64748B" }}
+                  tick={{ fontSize: 11, fill: "#71717A" }}
                   unit=" m"
                   width={54}
                 />
@@ -756,14 +756,14 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                   type="monotone"
                   dataKey="static_abc_pick_distance_m"
                   name="Static ABC (m)"
-                  stroke="#94A3B8"
+                  stroke="#A1A1AA"
                   strokeWidth={2}
                 />
                 <Line
                   type="monotone"
                   dataKey="morphoslot_pick_distance_m"
                   name="MORPHOSLOT (m)"
-                  stroke="#10B981"
+                  stroke="#0F766E"
                   strokeWidth={2.5}
                 />
               </LineChart>
@@ -773,11 +773,11 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
 
         {stress_suite.move_budget_curve &&
           stress_suite.move_budget_curve.length > 0 && (
-            <div className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4">
-              <h3 className="text-sm font-semibold text-slate-900 mb-0.5">
+            <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
+              <h3 className="text-sm font-semibold text-zinc-900 mb-0.5">
                 Move-Budget M Sensitivity Curve (M = 0 → 100 Moves/Night)
               </h3>
-              <p className="text-xs text-slate-500 mb-3">
+              <p className="text-xs text-zinc-500 mb-3">
                 Measures marginal travel-distance returns vs. nightly forklift relocation cap M (swaps = 2 moves)
               </p>
               <div className="h-64">
@@ -786,22 +786,22 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     data={stress_suite.move_budget_curve}
                     margin={{ top: 10, right: 28, left: 4, bottom: 18 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
                     <XAxis
                       dataKey="move_budget"
-                      tick={{ fontSize: 11, fill: "#64748B" }}
+                      tick={{ fontSize: 11, fill: "#71717A" }}
                       tickFormatter={(v) => `M=${v}`}
                       label={{
                         value: "Nightly Move Budget M",
                         position: "insideBottom",
                         offset: -10,
                         fontSize: 11,
-                        fill: "#64748B",
+                        fill: "#71717A",
                       }}
                     />
                     <YAxis
                       domain={["auto", "auto"]}
-                      tick={{ fontSize: 11, fill: "#64748B" }}
+                      tick={{ fontSize: 11, fill: "#71717A" }}
                       unit=" m"
                       width={54}
                     />
@@ -815,14 +815,14 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                       type="monotone"
                       dataKey="static_abc_pick_distance_m"
                       name="Static ABC (m)"
-                      stroke="#94A3B8"
+                      stroke="#A1A1AA"
                       strokeWidth={2}
                     />
                     <Line
                       type="monotone"
                       dataKey="morphoslot_pick_distance_m"
                       name="MORPHOSLOT (m)"
-                      stroke="#0284C7"
+                      stroke="#0F766E"
                       strokeWidth={2.5}
                     />
                   </LineChart>
@@ -833,13 +833,13 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
       </div>
 
       {/* Full 6-Arm Summary Table */}
-      <section className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4">
-        <h3 className="text-sm font-semibold text-slate-900 mb-3">
+      <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
+        <h3 className="text-sm font-semibold text-zinc-900 mb-3">
           30-Seed Experimental &amp; Ablation Arm Summary (All 6 Arms)
         </h3>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+            <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
               <tr>
                 <th className="py-2 px-3">Arm</th>
                 <th className="py-2 px-2.5 text-right">Median Walk</th>
@@ -853,17 +853,17 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                 <th className="py-2 px-3 text-right">Violations</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 font-mono whitespace-nowrap">
+            <tbody className="divide-y divide-zinc-100 font-mono whitespace-nowrap">
               {armRows.map((row) => {
                 const isMain = row.armKey === "D_MORPHOSLOT";
                 return (
                   <tr
                     key={row.armKey}
                     className={
-                      isMain ? "bg-emerald-50/70 font-semibold" : "hover:bg-slate-50"
+                      isMain ? "bg-teal-50/70 font-semibold" : "hover:bg-zinc-50"
                     }
                   >
-                    <td className="py-2 px-3 font-sans font-semibold text-slate-900 flex items-center gap-2">
+                    <td className="py-2 px-3 font-sans font-semibold text-zinc-900 flex items-center gap-2">
                       <span
                         className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
                         style={{ backgroundColor: row.color }}
@@ -873,10 +873,10 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     <td className="py-2 px-2.5 text-right">
                       {row.median_pick_distance_m.toFixed(2)} m
                     </td>
-                    <td className="py-2 px-2.5 text-right text-slate-600">
+                    <td className="py-2 px-2.5 text-right text-zinc-600">
                       {row.iqr_pick_distance_m.toFixed(2)} m
                     </td>
-                    <td className="py-2 px-2.5 text-right text-slate-600">
+                    <td className="py-2 px-2.5 text-right text-zinc-600">
                       {row.worst_seed_distance_m.toFixed(2)} m
                     </td>
                     <td className="py-2 px-2.5 text-right">
@@ -891,10 +891,10 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     <td className="py-2 px-2.5 text-right">
                       {row.mean_moves_used.toFixed(1)}
                     </td>
-                    <td className="py-2 px-2.5 text-right text-slate-600">
+                    <td className="py-2 px-2.5 text-right text-zinc-600">
                       {row.median_runtime_ms.toFixed(0)} ms
                     </td>
-                    <td className="py-2 px-3 text-right text-emerald-700">
+                    <td className="py-2 px-3 text-right text-teal-800">
                       {row.total_zone_violations}
                     </td>
                   </tr>
@@ -906,13 +906,13 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
       </section>
 
       {/* Paired Wilcoxon Statistical Table */}
-      <section className="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4">
-        <h3 className="text-sm font-semibold text-slate-900 mb-3">
+      <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
+        <h3 className="text-sm font-semibold text-zinc-900 mb-3">
           Paired Wilcoxon Signed-Rank Comparisons (n = {paired_benchmark.metadata.n_seeds} Seeds · Bonferroni Adjusted)
         </h3>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+            <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
               <tr>
                 <th className="py-2 px-3">Comparison</th>
                 <th className="py-2 px-3 text-right">Median Reduction (%)</th>
@@ -923,43 +923,43 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                 <th className="py-2 px-3 text-right">Significance</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-zinc-100">
               {Object.entries(paired_benchmark.paired_wilcoxon_tests).map(
                 ([name, w]) => {
                   const isSig = w.wilcoxon_p_bonferroni < 0.001;
                   return (
-                    <tr key={name} className="hover:bg-slate-50">
-                      <td className="py-2 px-3 font-mono font-semibold text-slate-900">
+                    <tr key={name} className="hover:bg-zinc-50">
+                      <td className="py-2 px-3 font-mono font-semibold text-zinc-900">
                         {name}
                       </td>
                       <td
                         className={`py-2 px-3 text-right font-mono font-semibold ${
                           w.median_reduction_pct >= 0
-                            ? "text-emerald-700"
+                            ? "text-teal-800"
                             : "text-amber-700"
                         }`}
                       >
                         {w.median_reduction_pct >= 0 ? "+" : ""}
                         {w.median_reduction_pct.toFixed(2)}%
                       </td>
-                      <td className="py-2 px-3 text-right font-mono text-slate-600">
+                      <td className="py-2 px-3 text-right font-mono text-zinc-600">
                         {w.iqr_pct.toFixed(2)}%
                       </td>
-                      <td className="py-2 px-3 text-right font-mono text-slate-600">
+                      <td className="py-2 px-3 text-right font-mono text-zinc-600">
                         {w.worst_seed_pct.toFixed(2)}%
                       </td>
-                      <td className="py-2 px-3 text-right font-mono text-slate-600">
+                      <td className="py-2 px-3 text-right font-mono text-zinc-600">
                         {w.best_seed_pct.toFixed(2)}%
                       </td>
-                      <td className="py-2 px-3 text-right font-mono text-slate-800">
+                      <td className="py-2 px-3 text-right font-mono text-zinc-800">
                         {w.wilcoxon_p_bonferroni.toExponential(2)}
                       </td>
                       <td className="py-2 px-3 text-right">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
                             isSig
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : "bg-slate-100 text-slate-500 border border-slate-200"
+                              ? "bg-teal-50 text-teal-800 border border-teal-200"
+                              : "bg-zinc-100 text-zinc-500 border border-zinc-200"
                           }`}
                         >
                           {isSig ? "p < 0.001" : "n.s."}

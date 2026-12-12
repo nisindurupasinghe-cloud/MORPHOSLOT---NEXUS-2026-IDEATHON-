@@ -261,3 +261,144 @@ export interface BenchmarkResponse {
   };
   milp_verification: MilpVerification;
 }
+
+export interface TimelineSimParams {
+  seed: number;
+  num_skus: number;
+  num_nights: number;
+  seasonal_flip_night: number;
+  orders_per_night: number;
+  missing_id_rate: number;
+  demand_multiplier: number;
+  move_budget: number;
+  horizon_nights: number;
+  move_cost_lambda: number;
+  hysteresis_epsilon: number;
+  mu: number;
+  gamma: number;
+  kappa: number;
+  blocked_aisles: number[];
+}
+
+export interface TimelineLayoutNode {
+  node_id: string;
+  kind: "dock" | "intersection" | "bay";
+  aisle_num: number | null;
+  x_m: number;
+  y_m: number;
+  zone_type: string | null;
+}
+
+export interface TimelineLayoutEdge {
+  source: string;
+  target: string;
+  length_m: number;
+  capacity: number;
+  blocked: boolean;
+}
+
+export interface TimelineFrameMetrics {
+  static_abc_distance_m: number;
+  coi_distance_m: number;
+  morphoslot_distance_m: number;
+  aisle_gini_static: number;
+  aisle_gini_morphoslot: number;
+  perishable_golden_static_pct: number;
+  perishable_golden_morphoslot_pct: number;
+  moves_used: number;
+  cumulative_moves: number;
+  zone_violations: number;
+  flow_conservation_error: number;
+}
+
+export interface TimelineFrame {
+  night_day: number;
+  is_seasonal_flip: boolean;
+  bay_costs: number[];
+  bay_pressures: number[];
+  bay_loads: number[];
+  edge_conductivities: number[];
+  edge_fluxes: number[];
+  edge_resistances: number[];
+  bay_level_hot: [number, number, number][];
+  bay_level_occ: [number, number, number][];
+  moves: SlottingMove[];
+  metrics: TimelineFrameMetrics;
+  top_families: { family_id: string; effective_picks: number }[];
+}
+
+export interface RouteStop {
+  seq: number;
+  sku_id: string;
+  slot_id: string;
+  bay_node_id: string;
+  aisle_num: number;
+  x_m: number;
+  y_m: number;
+  level: string;
+  zone_type: string;
+  temp_zone: string;
+  expiry_sensitive: boolean;
+  cum_dist_ratio: number;
+}
+
+export interface OrderRouteTrace {
+  distance_m: number;
+  polyline_length_m: number;
+  waypoints: [number, number][];
+  stops: RouteStop[];
+}
+
+export interface SkuRouteComparison {
+  sku_id: string;
+  temp_zone: string;
+  expiry_sensitive: boolean;
+  static_slot_id: string;
+  morph_slot_id: string;
+  static_level: string;
+  morph_level: string;
+  relocated: boolean;
+}
+
+export interface SampleOrderRace {
+  order_id: string;
+  shift_id: number;
+  sku_count: number;
+  relocated_sku_count: number;
+  distance_saved_m: number;
+  distance_saved_pct: number;
+  static_route: OrderRouteTrace;
+  morphoslot_route: OrderRouteTrace;
+  sku_comparison: SkuRouteComparison[];
+}
+
+export interface BayShelfSlot {
+  slot_id: string;
+  sku_id: string;
+  family_id: string;
+  temp_zone: string;
+  expiry_sensitive: boolean;
+  eff_picks: number;
+}
+
+export interface TimelineSimResponse {
+  data_source: string;
+  metadata: {
+    seed: number;
+    num_skus: number;
+    num_nights: number;
+    seasonal_flip_night: number;
+    orders_per_night: number;
+    move_budget: number;
+    blocked_aisles: number[];
+    picker_speed_mps: number;
+  };
+  layout: {
+    nodes: TimelineLayoutNode[];
+    bay_node_ids: string[];
+    edges: TimelineLayoutEdge[];
+  };
+  frames: TimelineFrame[];
+  sample_orders: SampleOrderRace[];
+  bay_inventory_final: Record<string, { G: BayShelfSlot[]; M: BayShelfSlot[]; H: BayShelfSlot[] }>;
+}

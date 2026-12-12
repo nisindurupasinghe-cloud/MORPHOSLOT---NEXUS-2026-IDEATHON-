@@ -39,6 +39,7 @@ from .ingest import (
     ingest_wms_tables,
 )
 from .metrics import (
+    build_order_sshape_route,
     compute_perishable_golden_share,
     compute_spearman_cost_correlation,
     evaluate_orders_sshape,
@@ -137,6 +138,24 @@ class MilpRequest(BaseModel):
     num_skus: int = Field(default=1000, ge=100, le=4000)
     sub_sku_count: int = Field(default=40, ge=10, le=80)
     sub_budget_m: int = Field(default=10, ge=2, le=25)
+
+
+class TimelineSimRequest(BaseModel):
+    seed: int = 42
+    num_skus: int = Field(default=2000, ge=200, le=4000)
+    num_nights: int = Field(default=20, ge=6, le=30)
+    seasonal_flip_night: int = Field(default=10, ge=2, le=25)
+    orders_per_night: int = Field(default=240, ge=40, le=600)
+    missing_id_rate: float = Field(default=0.03, ge=0.0, le=0.30)
+    demand_multiplier: float = Field(default=1.0, ge=0.5, le=2.0)
+    move_budget: int = Field(default=25, ge=5, le=80)
+    horizon_nights: int = Field(default=7, ge=1, le=20)
+    move_cost_lambda: float = Field(default=4.0, ge=0.0, le=30.0)
+    hysteresis_epsilon: float = Field(default=1.5, ge=0.0, le=15.0)
+    mu: float = Field(default=0.22, ge=0.0, le=0.90)
+    gamma: float = Field(default=1.6, ge=0.2, le=4.0)
+    kappa: float = Field(default=0.35, ge=0.0, le=2.5)
+    blocked_aisles: List[int] = Field(default_factory=list)
 
 
 def _serialize_graph(
@@ -464,6 +483,401 @@ def simulate_live(req: LiveSimRequest) -> dict:
         move_cadence=req.move_cadence,
         session_id=sid,
         data_label="SYNTHETIC_CALIBRATED_GENERATOR",
+    )
+
+
+@lru_cache(maxsize=6)
+def _run_timeline_simulation(
+    seed: int,
+    num_skus: int,
+    num_nights: int,
+    seasonal_flip_night: int,
+    orders_per_night: int,
+    missing_id_rate: float,
+    demand_multiplier: float,
+    move_budget: int,
+    horizon_nights: int,
+    move_cost_lambda: float,
+    hysteresis_epsilon: float,
+    mu: float,
+    gamma: float,
+    kappa: float,
+    blocked_tuple: Tuple[int, ...],
+) -> dict:
+    """Run full multi-night evolution (N1..N_total) for 2D/2.5D visual playback and S-shape order race."""
+    flip_night = min(seasonal_flip_night, num_nights - 1)
+    phys_cfg = PhysarumConfig(mu=mu, gamma=gamma, kappa=kappa)
+    alloc_cfg = AllocatorConfig(
+        horizon_nights=horizon_nights,
+        move_budget=move_budget,
+        move_cost_lambda=move_cost_lambda,
+        hysteresis_epsilon=hysteresis_epsilon,
+    )
+
+    sc = _get_cached_synthetic_scenario(
+        seed=seed,
+        num_skus=num_skus,
+        num_nights=num_nights,
+        seasonal_flip_night=flip_night,
+        orders_per_night=orders_per_night,
+        missing_id_rate=missing_id_rate,
+        demand_multiplier=demand_multiplier,
+        blocked_tuple=blocked_tuple,
+    )
+
+    wh = WarehouseModel(
+        graph=copy.deepcopy(sc.warehouse.graph),
+        dock_node=sc.warehouse.dock_node,
+        bay_nodes=list(sc.warehouse.bay_nodes),
+        node_order=list(sc.warehouse.node_order),
+        slots_df=sc.slot_master.copy(),
+        family_blocks=sc.warehouse.family_blocks,
+        layout=sc.warehouse.layout,
+    )
+    batch = ingest_wms_tables(
+        sc.sku_master.copy(), sc.slot_master.copy(), sc.order_lines.copy()
+    )
+
+    # Static layout geometry for frontend rendering
+    layout_nodes = []
+    for nid in wh.node_order:
+        nd = wh.graph.nodes[nid]
+        layout_nodes.append(
+            {
+                "node_id": nid,
+                "kind": nd["kind"],
+                "aisle_num": nd.get("aisle_num"),
+                "x_m": float(nd["x_m"]),
+                "y_m": float(nd["y_m"]),
+                "zone_type": nd.get("zone_type"),
+            }
+        )
+    edge_pairs: List[Tuple[str, str]] = []
+    layout_edges = []
+    for u, v, data in wh.graph.edges(data=True):
+        ek = (u, v) if u <= v else (v, u)
+        edge_pairs.append(ek)
+        layout_edges.append(
+            {
+                "source": u,
+                "target": v,
+                "length_m": float(data["length_m"]),
+                "capacity": float(data.get("q_cap", 180.0)),
+                "blocked": bool(data.get("blocked", False)),
+            }
+        )
+
+    bay_ids = list(wh.bay_nodes)
+    bay_idx_map = {bid: idx for idx, bid in enumerate(bay_ids)}
+
+    # Static dock accessibility costs for Arm B (Demand-Weighted COI)
+    static_dists = nx.single_source_dijkstra_path_length(
+        wh.graph, wh.dock_node, weight="length_m"
+    )
+    static_bay_costs = {b: float(static_dists[b]) / phys_cfg.l_ref for b in wh.bay_nodes}
+    static_slot_costs = compute_slot_accessibility_costs(wh, static_bay_costs)
+    mean_vol = float(batch.sku_master["unit_volume_m3"].mean())
+    sku_vols = batch.sku_master.set_index("sku_id")["unit_volume_m3"].to_dict()
+
+    static_slots = batch.slot_master.copy()
+    coi_slots = batch.slot_master.copy()
+    morph_slots = batch.slot_master.copy()
+
+    q0_cal = None
+    cumulative_moves = 0
+    frames = []
+    last_demand_eff: Dict[str, float] = {}
+
+    for night in range(1, num_nights + 1):
+        demand = compute_nightly_demand(
+            batch=batch,
+            family_blocks=wh.family_blocks,
+            bay_nodes=wh.bay_nodes,
+            night_day=night,
+            window_nights=2,
+        )
+        last_demand_eff = demand.sku_demand_eff
+
+        phys_res = solve_physarum_step(
+            warehouse=wh,
+            bay_loads_w=demand.bay_loads_w,
+            cfg=phys_cfg,
+            q0_calibration=q0_cal,
+        )
+        q0_cal = phys_res.q0_calibration
+        slot_costs = compute_slot_accessibility_costs(wh, phys_res.bay_costs)
+
+        morph_alloc = allocate_slotting_moves(
+            sku_master=batch.sku_master,
+            slot_master=morph_slots,
+            slot_costs=slot_costs,
+            sku_demand_eff=demand.sku_demand_eff,
+            cfg=alloc_cfg,
+            blocked_aisles=blocked_tuple,
+        )
+        morph_slots = morph_alloc.updated_slot_master
+        cumulative_moves += morph_alloc.moves_used
+
+        coi_demand = {
+            sid: val * (mean_vol / max(float(sku_vols.get(sid, mean_vol)), 1e-4))
+            for sid, val in demand.sku_demand_eff.items()
+        }
+        coi_alloc = allocate_slotting_moves(
+            sku_master=batch.sku_master,
+            slot_master=coi_slots,
+            slot_costs=static_slot_costs,
+            sku_demand_eff=coi_demand,
+            cfg=alloc_cfg,
+            blocked_aisles=blocked_tuple,
+        )
+        coi_slots = coi_alloc.updated_slot_master
+
+        mean_static, _, gini_static = evaluate_orders_sshape(
+            sc.clean_order_lines, static_slots, wh.layout, night, blocked_aisles=blocked_tuple
+        )
+        mean_coi, _, _ = evaluate_orders_sshape(
+            sc.clean_order_lines, coi_slots, wh.layout, night, blocked_aisles=blocked_tuple
+        )
+        mean_morph, _, gini_morph = evaluate_orders_sshape(
+            sc.clean_order_lines, morph_slots, wh.layout, night, blocked_aisles=blocked_tuple
+        )
+
+        perish_static = compute_perishable_golden_share(
+            batch.sku_master, static_slots, slot_costs, demand.sku_demand_eff
+        )
+        perish_morph = compute_perishable_golden_share(
+            batch.sku_master, morph_slots, slot_costs, demand.sku_demand_eff
+        )
+        viol = verify_layout_constraints(batch.sku_master, morph_slots)
+
+        # Per-bay vertical tier velocity & occupancy (G, M, H) for 2.5D rack view
+        level_hot = [[0.0, 0.0, 0.0] for _ in bay_ids]
+        level_occ = [[0, 0, 0] for _ in bay_ids]
+        lvl_map = {"G": 0, "M": 1, "H": 2}
+        occ_rows = morph_slots[morph_slots["current_sku_id"] != ""]
+        for bnid, lvl, sid in zip(
+            occ_rows["bay_node_id"].astype(str).tolist(),
+            occ_rows["level"].astype(str).tolist(),
+            occ_rows["current_sku_id"].astype(str).tolist(),
+        ):
+            b_i = bay_idx_map.get(bnid)
+            l_i = lvl_map.get(lvl)
+            if b_i is not None and l_i is not None:
+                level_occ[b_i][l_i] += 1
+                level_hot[b_i][l_i] += float(demand.sku_demand_eff.get(sid, 0.0))
+
+        level_hot_rounded = [
+            [round(v[0], 2), round(v[1], 2), round(v[2], 2)] for v in level_hot
+        ]
+
+        top_fams = [
+            {"family_id": fid, "effective_picks": round(float(val), 1)}
+            for fid, val in sorted(demand.family_demand.items(), key=lambda kv: -kv[1])[:6]
+        ]
+
+        frames.append(
+            {
+                "night_day": night,
+                "is_seasonal_flip": night == flip_night,
+                "bay_costs": [round(float(phys_res.bay_costs.get(b, 0.0)), 3) for b in bay_ids],
+                "bay_pressures": [round(float(phys_res.pressures.get(b, 0.0)), 3) for b in bay_ids],
+                "bay_loads": [round(float(demand.bay_loads_w.get(b, 0.0)), 2) for b in bay_ids],
+                "edge_conductivities": [
+                    round(float(phys_res.updated_conductivities[ek]), 3) for ek in edge_pairs
+                ],
+                "edge_fluxes": [
+                    round(float(phys_res.edge_fluxes[ek]), 2) for ek in edge_pairs
+                ],
+                "edge_resistances": [
+                    round(float(phys_res.edge_resistances[ek]), 3) for ek in edge_pairs
+                ],
+                "bay_level_hot": level_hot_rounded,
+                "bay_level_occ": level_occ,
+                "moves": [m.model_dump() for m in morph_alloc.moves],
+                "metrics": {
+                    "static_abc_distance_m": round(mean_static, 2),
+                    "coi_distance_m": round(mean_coi, 2),
+                    "morphoslot_distance_m": round(mean_morph, 2),
+                    "aisle_gini_static": round(gini_static, 4),
+                    "aisle_gini_morphoslot": round(gini_morph, 4),
+                    "perishable_golden_static_pct": round(perish_static, 2),
+                    "perishable_golden_morphoslot_pct": round(perish_morph, 2),
+                    "moves_used": morph_alloc.moves_used,
+                    "cumulative_moves": cumulative_moves,
+                    "zone_violations": viol,
+                    "flow_conservation_error": float(phys_res.flow_conservation_error),
+                },
+                "top_families": top_fams,
+            }
+        )
+
+    # Build SKU metadata lookup & slot lookup maps for final night S-shape order race
+    sku_meta = {}
+    for row in batch.sku_master.itertuples(index=False):
+        sku_meta[str(row.sku_id)] = {
+            "family_id": str(row.family_id),
+            "temp_zone": str(row.temp_zone),
+            "expiry_sensitive": bool(row.expiry_sensitive),
+        }
+
+    def _slot_lookup(df: pd.DataFrame) -> Dict[str, dict]:
+        occ = df[df["current_sku_id"] != ""]
+        out: Dict[str, dict] = {}
+        for row in occ.itertuples(index=False):
+            sid = str(row.current_sku_id)
+            meta = sku_meta.get(sid, {})
+            out[sid] = {
+                "sku_id": sid,
+                "slot_id": str(row.slot_id),
+                "bay_node_id": str(row.bay_node_id),
+                "aisle_num": int(row.aisle_num),
+                "x_m": float(row.x_m),
+                "y_m": float(row.y_m),
+                "level": str(row.level),
+                "zone_type": str(row.zone_type),
+                "temp_zone": meta.get("temp_zone", "AMBIENT"),
+                "expiry_sensitive": meta.get("expiry_sensitive", False),
+            }
+        return out
+
+    static_sku_loc = _slot_lookup(static_slots)
+    morph_sku_loc = _slot_lookup(morph_slots)
+
+    final_orders_df = sc.clean_order_lines[sc.clean_order_lines["night_day"] == num_nights]
+    candidate_races = []
+    for (sh_id, ord_id), grp in final_orders_df.groupby(["shift_id", "order_id"], sort=False):
+        unique_skus = list(dict.fromkeys(grp["sku_id"].astype(str).tolist()))
+        if len(unique_skus) < 4:
+            continue
+        static_items = [static_sku_loc[s] for s in unique_skus if s in static_sku_loc]
+        morph_items = [morph_sku_loc[s] for s in unique_skus if s in morph_sku_loc]
+        if len(static_items) < 4 or len(morph_items) < 4:
+            continue
+
+        s_route = build_order_sshape_route(static_items, wh.layout, blocked_aisles=blocked_tuple)
+        m_route = build_order_sshape_route(morph_items, wh.layout, blocked_aisles=blocked_tuple)
+        saved_m = round(s_route["distance_m"] - m_route["distance_m"], 2)
+        saved_pct = round(100.0 * saved_m / max(s_route["distance_m"], 1e-9), 2)
+
+        sku_comparison = []
+        for s in unique_skus:
+            st = static_sku_loc.get(s)
+            mo = morph_sku_loc.get(s)
+            if not st or not mo:
+                continue
+            sku_comparison.append(
+                {
+                    "sku_id": s,
+                    "temp_zone": st["temp_zone"],
+                    "expiry_sensitive": st["expiry_sensitive"],
+                    "static_slot_id": st["slot_id"],
+                    "morph_slot_id": mo["slot_id"],
+                    "static_level": st["level"],
+                    "morph_level": mo["level"],
+                    "relocated": st["slot_id"] != mo["slot_id"],
+                }
+            )
+
+        candidate_races.append(
+            {
+                "order_id": str(ord_id),
+                "shift_id": int(sh_id),
+                "sku_count": len(sku_comparison),
+                "relocated_sku_count": sum(1 for r in sku_comparison if r["relocated"]),
+                "distance_saved_m": saved_m,
+                "distance_saved_pct": saved_pct,
+                "static_route": s_route,
+                "morphoslot_route": m_route,
+                "sku_comparison": sku_comparison,
+            }
+        )
+        if len(candidate_races) >= 60:
+            break
+
+    # Balanced selection: top improved + median + honest edge/tradeoff order
+    candidate_races.sort(key=lambda r: -r["distance_saved_m"])
+    sample_orders: List[dict] = []
+    if len(candidate_races) <= 8:
+        sample_orders = candidate_races
+    else:
+        top_part = candidate_races[:5]
+        mid_idx = len(candidate_races) // 2
+        mid_part = candidate_races[mid_idx : mid_idx + 2]
+        tail_part = [candidate_races[-1]]
+        seen_ids = set()
+        for item in top_part + mid_part + tail_part:
+            if item["order_id"] not in seen_ids:
+                seen_ids.add(item["order_id"])
+                sample_orders.append(item)
+
+    # Final night per-bay 3-tier rack inventory (top 4 SKUs per level by eff_picks)
+    bay_inventory_final: Dict[str, Dict[str, List[dict]]] = {
+        b: {"G": [], "M": [], "H": []} for b in bay_ids
+    }
+    occ_final = morph_slots[morph_slots["current_sku_id"] != ""]
+    for row in occ_final.itertuples(index=False):
+        bnid = str(row.bay_node_id)
+        lvl = str(row.level)
+        sid = str(row.current_sku_id)
+        if bnid in bay_inventory_final and lvl in ("G", "M", "H"):
+            meta = sku_meta.get(sid, {})
+            bay_inventory_final[bnid][lvl].append(
+                {
+                    "slot_id": str(row.slot_id),
+                    "sku_id": sid,
+                    "family_id": meta.get("family_id", ""),
+                    "temp_zone": meta.get("temp_zone", "AMBIENT"),
+                    "expiry_sensitive": bool(meta.get("expiry_sensitive", False)),
+                    "eff_picks": round(float(last_demand_eff.get(sid, 0.0)), 2),
+                }
+            )
+    for bnid, tiers in bay_inventory_final.items():
+        for lvl in ("G", "M", "H"):
+            tiers[lvl].sort(key=lambda item: -item["eff_picks"])
+            tiers[lvl] = tiers[lvl][:4]
+
+    return {
+        "data_source": "SYNTHETIC_CALIBRATED_GENERATOR",
+        "metadata": {
+            "seed": seed,
+            "num_skus": num_skus,
+            "num_nights": num_nights,
+            "seasonal_flip_night": flip_night,
+            "orders_per_night": orders_per_night,
+            "move_budget": move_budget,
+            "blocked_aisles": list(blocked_tuple),
+            "picker_speed_mps": 1.4,
+        },
+        "layout": {
+            "nodes": layout_nodes,
+            "bay_node_ids": bay_ids,
+            "edges": layout_edges,
+        },
+        "frames": frames,
+        "sample_orders": sample_orders,
+        "bay_inventory_final": bay_inventory_final,
+    }
+
+
+@app.post("/api/simulate-timeline")
+def simulate_timeline(req: TimelineSimRequest) -> dict:
+    blocked_tuple = tuple(sorted({a for a in req.blocked_aisles if 1 <= a <= 20}))
+    return _run_timeline_simulation(
+        seed=req.seed,
+        num_skus=req.num_skus,
+        num_nights=req.num_nights,
+        seasonal_flip_night=req.seasonal_flip_night,
+        orders_per_night=req.orders_per_night,
+        missing_id_rate=req.missing_id_rate,
+        demand_multiplier=req.demand_multiplier,
+        move_budget=req.move_budget,
+        horizon_nights=req.horizon_nights,
+        move_cost_lambda=req.move_cost_lambda,
+        hysteresis_epsilon=req.hysteresis_epsilon,
+        mu=req.mu,
+        gamma=req.gamma,
+        kappa=req.kappa,
+        blocked_tuple=blocked_tuple,
     )
 
 
