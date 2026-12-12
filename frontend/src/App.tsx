@@ -493,25 +493,11 @@ export const App: React.FC = () => {
           {/* Brand + Inline Navigation */}
           <div className="flex items-center gap-4 min-w-0">
             <div className="flex items-center gap-2.5 py-2 shrink-0">
-              <div className="w-7 h-7 rounded-md bg-[#111318] flex items-center justify-center">
-                <svg
-                  viewBox="0 0 28 28"
-                  className="w-4 h-4"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M6 20L14 7L22 20M14 7V22M6 20H22"
-                    stroke="#2DD4BF"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <circle cx="14" cy="7" r="2.3" fill="#FFFFFF" />
-                  <circle cx="6" cy="20" r="2.1" fill="#2DD4BF" />
-                  <circle cx="22" cy="20" r="2.1" fill="#2DD4BF" />
-                </svg>
-              </div>
+              <img
+                src="/logo.png"
+                alt="MORPHOSLOT logo"
+                className="w-8 h-8 object-contain shrink-0"
+              />
               <span className="text-sm font-bold tracking-tight text-zinc-900">
                 MORPHOSLOT
               </span>
