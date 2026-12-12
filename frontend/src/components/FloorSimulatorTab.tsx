@@ -296,9 +296,13 @@ const AnimatedForkliftMarker: React.FC<AnimatedForkliftMarkerProps> = React.memo
       let last = performance.now();
 
       const updateDom = (p: number) => {
-        const idx = Math.floor(p * preparedMoves.length) % preparedMoves.length;
-        const localP = (p * preparedMoves.length) % 1;
+        const len = preparedMoves.length;
+        if (len === 0) return;
+        const pNorm = Number.isFinite(p) ? ((p % 1) + 1) % 1 : 0;
+        const idx = Math.min(len - 1, Math.max(0, Math.floor(pNorm * len)));
+        const localP = (pNorm * len) % 1;
         const item = preparedMoves[idx];
+        if (!item) return;
         const pos = samplePolylineAt(item.waypoints, localP);
         const [px, py] = isIso ? isoProject(pos.x, pos.y, 4) : [sx(pos.x), sy(pos.y)];
         if (groupRef.current) {
@@ -315,7 +319,7 @@ const AnimatedForkliftMarker: React.FC<AnimatedForkliftMarkerProps> = React.memo
       updateDom(0);
 
       const tick = (now: number) => {
-        const dt = Math.min(0.1, (now - last) / 1000);
+        const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
         last = now;
         phase = (phase + dt * 0.22) % 1;
         updateDom(phase);
@@ -1304,7 +1308,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     let last = performance.now();
     let accDt = 0;
     const tick = (now: number) => {
-      const dt = (now - last) / 1000;
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
       last = now;
       accDt += dt;
       if (accDt >= 0.04) {

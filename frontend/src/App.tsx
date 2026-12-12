@@ -409,7 +409,13 @@ export const App: React.FC = () => {
 
   // Auto-load timeline when Floor Simulator tab is opened for the first time
   useEffect(() => {
-    if (activeTab === "simulator" && !timelineData && !timelineLoading && !timelineError) {
+    if (
+      activeTab === "simulator" &&
+      !timelineData &&
+      !timelineLoading &&
+      !timelineError &&
+      !timelineAbortRef.current
+    ) {
       void runTimelineSimulation(timelineParams);
     }
   }, [activeTab, timelineData, timelineLoading, timelineError, runTimelineSimulation, timelineParams]);
