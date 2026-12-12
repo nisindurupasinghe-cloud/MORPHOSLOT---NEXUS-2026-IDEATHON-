@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import io
 import json
+import os
+import threading
 import uuid
 from collections import OrderedDict
 from functools import lru_cache
@@ -142,10 +144,10 @@ class MilpRequest(BaseModel):
 
 class TimelineSimRequest(BaseModel):
     seed: int = 42
-    num_skus: int = Field(default=2000, ge=200, le=4000)
+    num_skus: int = Field(default=1200, ge=200, le=4000)
     num_nights: int = Field(default=20, ge=6, le=30)
     seasonal_flip_night: int = Field(default=10, ge=2, le=25)
-    orders_per_night: int = Field(default=240, ge=40, le=600)
+    orders_per_night: int = Field(default=160, ge=40, le=600)
     missing_id_rate: float = Field(default=0.03, ge=0.0, le=0.30)
     demand_multiplier: float = Field(default=1.0, ge=0.5, le=2.0)
     move_budget: int = Field(default=25, ge=5, le=80)
@@ -1108,6 +1110,36 @@ def download_sample_csv(table_name: str, seed: int = 42, num_skus: int = 800) ->
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{table_name}.csv"'},
     )
+
+
+@app.on_event("startup")
+def _schedule_timeline_prewarm() -> None:
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return
+
+    def _warm() -> None:
+        try:
+            _run_timeline_simulation(
+                seed=42,
+                num_skus=1200,
+                num_nights=20,
+                seasonal_flip_night=10,
+                orders_per_night=160,
+                missing_id_rate=0.03,
+                demand_multiplier=1.0,
+                move_budget=25,
+                horizon_nights=7,
+                move_cost_lambda=4.0,
+                hysteresis_epsilon=1.5,
+                mu=0.22,
+                gamma=1.6,
+                kappa=0.35,
+                blocked_tuple=(),
+            )
+        except Exception:
+            pass
+
+    threading.Thread(target=_warm, name="morphoslot-prewarm", daemon=True).start()
 
 
 # Serve built React frontend when running unified Docker deployment

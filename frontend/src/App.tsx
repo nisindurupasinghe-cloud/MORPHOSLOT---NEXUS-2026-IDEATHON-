@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { DisclosuresTab } from "./components/DisclosuresTab";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FloorSimulatorTab } from "./components/FloorSimulatorTab";
 import { NatureMilpTab } from "./components/NatureMilpTab";
 import { SidecarTab } from "./components/SidecarTab";
@@ -68,10 +69,10 @@ export const DEFAULT_PARAMS: LiveSimParams = {
 
 export const DEFAULT_TIMELINE_PARAMS: TimelineSimParams = {
   seed: 42,
-  num_skus: 2000,
+  num_skus: 1200,
   num_nights: 20,
   seasonal_flip_night: 10,
-  orders_per_night: 240,
+  orders_per_night: 160,
   missing_id_rate: 0.03,
   demand_multiplier: 1.0,
   move_budget: 25,
@@ -552,51 +553,53 @@ export const App: React.FC = () => {
 
       {/* Main Workspace */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
-        {activeTab === "sidecar" && (
-          <SidecarTab
-            simData={simData}
-            params={params}
-            defaultParams={DEFAULT_PARAMS}
-            loading={loading}
-            error={error}
-            uploadedFiles={uploadedFiles}
-            onParamsChange={setParams}
-            onRunSim={runLiveSimulation}
-            onUploadCsvs={handleUploadCsvs}
-            onApplyOverrides={handleApplyOverrides}
-            onToggleBlockedAisle={handleToggleBlockedAisle}
-            onOpenSimulator={handleOpenInSimulator}
-            onNotify={notify}
-          />
-        )}
-        {activeTab === "simulator" && (
-          <FloorSimulatorTab
-            timeline={timelineData}
-            params={timelineParams}
-            loading={timelineLoading}
-            error={timelineError}
-            onParamsChange={setTimelineParams}
-            onRunTimeline={runTimelineSimulation}
-          />
-        )}
-        {activeTab === "stress" && (
-          <StressLabTab
-            benchmark={benchmark}
-            loading={benchmarkLoading}
-            error={benchmarkError}
-            onRetry={() => void loadBenchmark()}
-            onLoadScenario={handleLoadScenario}
-          />
-        )}
-        {activeTab === "nature" && (
-          <NatureMilpTab
-            cachedMilp={benchmark?.milp_verification ?? null}
-            onNotify={notify}
-          />
-        )}
-        {activeTab === "disclosures" && (
-          <DisclosuresTab benchmark={benchmark} />
-        )}
+        <ErrorBoundary key={activeTab}>
+          {activeTab === "sidecar" && (
+            <SidecarTab
+              simData={simData}
+              params={params}
+              defaultParams={DEFAULT_PARAMS}
+              loading={loading}
+              error={error}
+              uploadedFiles={uploadedFiles}
+              onParamsChange={setParams}
+              onRunSim={runLiveSimulation}
+              onUploadCsvs={handleUploadCsvs}
+              onApplyOverrides={handleApplyOverrides}
+              onToggleBlockedAisle={handleToggleBlockedAisle}
+              onOpenSimulator={handleOpenInSimulator}
+              onNotify={notify}
+            />
+          )}
+          {activeTab === "simulator" && (
+            <FloorSimulatorTab
+              timeline={timelineData}
+              params={timelineParams}
+              loading={timelineLoading}
+              error={timelineError}
+              onParamsChange={setTimelineParams}
+              onRunTimeline={runTimelineSimulation}
+            />
+          )}
+          {activeTab === "stress" && (
+            <StressLabTab
+              benchmark={benchmark}
+              loading={benchmarkLoading}
+              error={benchmarkError}
+              onRetry={() => void loadBenchmark()}
+              onLoadScenario={handleLoadScenario}
+            />
+          )}
+          {activeTab === "nature" && (
+            <NatureMilpTab
+              cachedMilp={benchmark?.milp_verification ?? null}
+              onNotify={notify}
+            />
+          )}
+          {activeTab === "disclosures" && (
+            <DisclosuresTab benchmark={benchmark} />
+          )}
+        </ErrorBoundary>
       </main>
 
       {/* Subtle Footer */}

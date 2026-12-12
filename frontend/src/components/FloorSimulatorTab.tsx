@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CartesianGrid,
   Legend,
@@ -26,9 +26,9 @@ import {
   X,
 } from "lucide-react";
 import {
-  OrderRouteTrace,
   SlottingMove,
   TimelineFrame,
+  TimelineLayoutEdge,
   TimelineLayoutNode,
   TimelineSimParams,
   TimelineSimResponse,
@@ -50,12 +50,23 @@ type InspectorTab = "rack" | "moves";
 
 const PICKER_SPEED_MPS = 1.4;
 
-// Restrained sequential ramp on dark charcoal (#12151B): pale teal -> teal -> muted slate -> warm ochre-terracotta
+// 2D SVG transform constants (100m x 80m)
+const PAD_X = 52;
+const PAD_TOP = 38;
+const PAD_BOTTOM = 36;
+const SCALE_X = 8.4;
+const SCALE_Y = 4.9;
+const SVG_W = 100 * SCALE_X + PAD_X * 2;
+const SVG_H = 80 * SCALE_Y + PAD_TOP + PAD_BOTTOM;
+const sx = (x: number) => PAD_X + x * SCALE_X;
+const sy = (y: number) => PAD_TOP + (80 - y) * SCALE_Y;
+
+// Restrained sequential ramp on dark charcoal (#12151B): pale teal -> teal -> muted slate -> warm terracotta
 const PERCEPTUAL_STOPS: [number, [number, number, number]][] = [
-  [0.0, [153, 246, 228]], // #99F6E4 (best accessibility / lowest C_l)
-  [0.35, [20, 184, 166]], // #14B8A6
-  [0.7, [100, 116, 139]], // #64748B
-  [1.0, [184, 107, 82]], // #B86B52 (highest C_l / distant)
+  [0.0, [153, 246, 228]],
+  [0.35, [20, 184, 166]],
+  [0.7, [100, 116, 139]],
+  [1.0, [184, 107, 82]],
 ];
 
 function interpolateRamp(tRaw: number): string {
@@ -159,12 +170,12 @@ function samplePolylineAt(
   return { x: last[0], y: last[1], completed: waypoints };
 }
 
-// Isometric projection for 100m x 80m floor into 960 x 510 viewport
+// Centered isometric projection for 100m x 80m floor into 960 x 560 viewport
 function isoProject(x: number, y: number, z = 0): [number, number] {
   const u = x - 50;
   const v = y - 40;
-  const ix = 480 + u * 5.7 + v * 3.35;
-  const iy = 278 - v * 3.05 + u * 1.42 - z;
+  const ix = 480 + u * 5.2 + v * 3.05;
+  const iy = 296 - v * 2.75 + u * 1.3 - z;
   return [ix, iy];
 }
 
@@ -176,8 +187,6 @@ function isoBoxFaces(
   z0: number,
   z1: number
 ): { top: string; left: string; right: string } {
-  // 4 corners at z1 (top) and z0 (bottom):
-  // A=(cx-hw, cy+hd) back-left, B=(cx+hw, cy+hd) back-right, C=(cx+hw, cy-hd) front-right, D=(cx-hw, cy-hd) front-left
   const tA = isoProject(cx - hw, cy + hd, z1);
   const tB = isoProject(cx + hw, cy + hd, z1);
   const tC = isoProject(cx + hw, cy - hd, z1);
@@ -192,9 +201,7 @@ function isoBoxFaces(
 
   return {
     top: pts([tA, tB, tC, tD]),
-    // Front-left face (facing bottom-left in this projection: A-D)
     left: pts([tA, tD, bD, bA]),
-    // Front-right face (facing bottom-right: D-C)
     right: pts([tD, tC, bC, bD]),
   };
 }
@@ -215,7 +222,6 @@ function tierColor(
     };
   }
   if (norm > 0.35) {
-    // Active high-velocity tier: muted teal tones
     const f = Math.min(1, (norm - 0.35) / 0.65);
     const l = Math.round(42 + f * 30);
     return {
@@ -249,6 +255,900 @@ function tierColor(
   };
 }
 
+/* ============================================================================
+   ZERO-RERENDER ANIMATED FORKLIFT MARKER (DIRECT DOM SVG TRANSFORM)
+   ============================================================================ */
+interface AnimatedForkliftMarkerProps {
+  approvedMoves: SlottingMove[];
+  focusedMoveSeq: number | null;
+  nodeById: Map<string, TimelineLayoutNode>;
+  isIso: boolean;
+}
+
+const AnimatedForkliftMarker: React.FC<AnimatedForkliftMarkerProps> = React.memo(
+  ({ approvedMoves, focusedMoveSeq, nodeById, isIso }) => {
+    const groupRef = useRef<SVGGElement | null>(null);
+    const labelRef = useRef<SVGTextElement | null>(null);
+
+    const preparedMoves = useMemo(() => {
+      const list =
+        focusedMoveSeq !== null
+          ? approvedMoves.filter((m) => m.move_seq === focusedMoveSeq)
+          : approvedMoves;
+      const source = list.length > 0 ? list : approvedMoves;
+      return source
+        .map((m) => {
+          const fn = nodeById.get(slotIdToBayNode(m.from_slot_id));
+          const tn = nodeById.get(slotIdToBayNode(m.to_slot_id));
+          if (!fn || !tn) return null;
+          return {
+            skuId: m.sku_id,
+            waypoints: orthogonalAisleWaypoints(fn.x_m, fn.y_m, tn.x_m, tn.y_m),
+          };
+        })
+        .filter((x): x is { skuId: string; waypoints: [number, number][] } => x !== null);
+    }, [approvedMoves, focusedMoveSeq, nodeById]);
+
+    useEffect(() => {
+      if (preparedMoves.length === 0) return;
+      let raf = 0;
+      let phase = 0;
+      let last = performance.now();
+
+      const updateDom = (p: number) => {
+        const idx = Math.floor(p * preparedMoves.length) % preparedMoves.length;
+        const localP = (p * preparedMoves.length) % 1;
+        const item = preparedMoves[idx];
+        const pos = samplePolylineAt(item.waypoints, localP);
+        const [px, py] = isIso ? isoProject(pos.x, pos.y, 4) : [sx(pos.x), sy(pos.y)];
+        if (groupRef.current) {
+          groupRef.current.setAttribute(
+            "transform",
+            `translate(${px.toFixed(1)}, ${py.toFixed(1)})`
+          );
+        }
+        if (labelRef.current && labelRef.current.textContent !== item.skuId) {
+          labelRef.current.textContent = item.skuId;
+        }
+      };
+
+      updateDom(0);
+
+      const tick = (now: number) => {
+        const dt = Math.min(0.1, (now - last) / 1000);
+        last = now;
+        phase = (phase + dt * 0.22) % 1;
+        updateDom(phase);
+        raf = requestAnimationFrame(tick);
+      };
+
+      raf = requestAnimationFrame(tick);
+      return () => cancelAnimationFrame(raf);
+    }, [preparedMoves, isIso]);
+
+    if (preparedMoves.length === 0) return null;
+
+    return (
+      <g ref={groupRef} pointerEvents="none">
+        <circle r={isIso ? 7 : 8} fill="rgba(217, 119, 6, 0.24)" />
+        {isIso ? (
+          <circle r={3.8} fill="#D97706" stroke="#FFFFFF" strokeWidth={1.1} />
+        ) : (
+          <rect
+            x={-5}
+            y={-4}
+            width={10}
+            height={8}
+            rx={1.5}
+            fill="#D97706"
+            stroke="#FFFFFF"
+            strokeWidth={1.1}
+          />
+        )}
+        <text
+          ref={labelRef}
+          y={-9}
+          textAnchor="middle"
+          fill="#FDE68A"
+          className="text-[7.5px] font-mono font-bold"
+        >
+          {preparedMoves[0].skuId}
+        </text>
+      </g>
+    );
+  }
+);
+
+/* ============================================================================
+   MEMOIZED 2D BLUEPRINT LAYER
+   ============================================================================ */
+interface BlueprintFloorLayerProps {
+  nodes: TimelineLayoutNode[];
+  edges: TimelineLayoutEdge[];
+  nodeById: Map<string, TimelineLayoutNode>;
+  bayIndex: Map<string, number>;
+  currentFrame: TimelineFrame;
+  layer2D: Layer2D;
+  metricRange: { min: number; max: number; maxHot: number };
+  blockedAisles: number[];
+  selectedBayId: string;
+  animateMoves: boolean;
+  approvedMoves: SlottingMove[];
+  focusedMoveSeq: number | null;
+  onToggleAisleBlock: (aisleNum: number) => void;
+  onSelectBay: (bayId: string) => void;
+  onHoverBay: (bayId: string | null, ev?: React.MouseEvent<SVGElement>) => void;
+}
+
+const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
+  ({
+    nodes,
+    edges,
+    nodeById,
+    bayIndex,
+    currentFrame,
+    layer2D,
+    metricRange,
+    blockedAisles,
+    selectedBayId,
+    animateMoves,
+    approvedMoves,
+    focusedMoveSeq,
+    onToggleAisleBlock,
+    onSelectBay,
+    onHoverBay,
+  }) => {
+    return (
+      <svg
+        viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+        className="w-full min-w-[720px] h-auto select-none block"
+      >
+        <defs>
+          <pattern
+            id="simCadGrid"
+            width={SCALE_X * 5}
+            height={SCALE_Y * 5}
+            patternUnits="userSpaceOnUse"
+          >
+            <path
+              d={`M ${SCALE_X * 5} 0 L 0 0 0 ${SCALE_Y * 5}`}
+              fill="none"
+              stroke="rgba(255,255,255,0.045)"
+              strokeWidth="0.8"
+            />
+          </pattern>
+          <marker
+            id="sim-move-arrow"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth="5"
+            markerHeight="5"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#E4E4E7" />
+          </marker>
+        </defs>
+
+        <rect x={0} y={0} width={SVG_W} height={SVG_H} fill="url(#simCadGrid)" />
+
+        {/* Zone Hairline Frames */}
+        {[
+          {
+            label: "CHILLED ZONE (A01–A04 · Zs LOCKED)",
+            x0: 0,
+            w: 20,
+            stroke: "rgba(148, 197, 219, 0.25)",
+            text: "#93C5FD",
+          },
+          {
+            label: "AMBIENT STANDARD (A05–A16)",
+            x0: 20,
+            w: 60,
+            stroke: "rgba(255, 255, 255, 0.10)",
+            text: "#A1A1AA",
+          },
+          {
+            label: "AMBIENT HEAVY (A17–A20)",
+            x0: 80,
+            w: 20,
+            stroke: "rgba(217, 179, 130, 0.24)",
+            text: "#D6B48A",
+          },
+        ].map((z) => (
+          <g key={z.label}>
+            <rect
+              x={sx(z.x0)}
+              y={sy(80)}
+              width={z.w * SCALE_X}
+              height={80 * SCALE_Y}
+              fill="none"
+              stroke={z.stroke}
+              strokeDasharray="4 4"
+              strokeWidth={1}
+              rx={2}
+            />
+            <text
+              x={sx(z.x0 + z.w / 2)}
+              y={sy(80) - 22}
+              textAnchor="middle"
+              fill={z.text}
+              className="text-[9.5px] font-medium tracking-wider"
+            >
+              {z.label}
+            </text>
+          </g>
+        ))}
+
+        {/* Interactive Aisle Chips A01..A20 */}
+        {Array.from({ length: 20 }, (_, i) => {
+          const aNum = i + 1;
+          const x = 5.0 * (i + 0.5);
+          const isBlk = blockedAisles.includes(aNum);
+          return (
+            <g
+              key={aNum}
+              className="cursor-pointer"
+              onClick={() => onToggleAisleBlock(aNum)}
+            >
+              <rect
+                x={sx(x) - 13}
+                y={sy(80) - 15}
+                width={26}
+                height={13}
+                rx={2}
+                fill={isBlk ? "rgba(224, 82, 82, 0.2)" : "rgba(255,255,255,0.04)"}
+                stroke={isBlk ? "#E05252" : "rgba(255,255,255,0.14)"}
+                strokeWidth={0.8}
+              />
+              <text
+                x={sx(x)}
+                y={sy(80) - 6}
+                textAnchor="middle"
+                fill={isBlk ? "#FCA5A5" : "#A1A1AA"}
+                className="text-[8px] font-mono font-semibold"
+              >
+                A{String(aNum).padStart(2, "0")}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Physarum Conductance Edges */}
+        {edges.map((e, idx) => {
+          const u = nodeById.get(e.source);
+          const v = nodeById.get(e.target);
+          if (!u || !v) return null;
+          const cond = currentFrame.edge_conductivities[idx] ?? 1.0;
+          const flux = Math.abs(currentFrame.edge_fluxes[idx] ?? 0);
+          const dNorm = Math.max(0.15, Math.min(2.5, cond));
+          const loadRatio = flux / Math.max(e.capacity, 1);
+          const strokeW = e.blocked ? 2.0 : 0.9 + dNorm * 2.0;
+          const strokeColor = e.blocked
+            ? "#E05252"
+            : loadRatio > 0.85
+            ? "#D97706"
+            : dNorm > 1.25
+            ? "#2DD4BF"
+            : layer2D === "conductivity" && dNorm > 1.05
+            ? "#5EEAD4"
+            : "#3F4756";
+
+          return (
+            <line
+              key={idx}
+              x1={sx(u.x_m)}
+              y1={sy(u.y_m)}
+              x2={sx(v.x_m)}
+              y2={sy(v.y_m)}
+              stroke={strokeColor}
+              strokeWidth={strokeW}
+              strokeOpacity={e.blocked ? 0.9 : 0.85}
+              strokeDasharray={e.blocked ? "4 3" : undefined}
+              style={{
+                transition: "stroke-width 280ms ease, stroke 280ms ease",
+              }}
+            />
+          );
+        })}
+
+        {/* Relocation Arcs for Current Night */}
+        {animateMoves &&
+          approvedMoves.map((m) => {
+            const fn = nodeById.get(slotIdToBayNode(m.from_slot_id));
+            const tn = nodeById.get(slotIdToBayNode(m.to_slot_id));
+            if (!fn || !tn) return null;
+            const isFocused = focusedMoveSeq === m.move_seq;
+            if (fn.node_id === tn.node_id) {
+              return (
+                <circle
+                  key={m.move_seq}
+                  cx={sx(fn.x_m)}
+                  cy={sy(fn.y_m)}
+                  r={isFocused ? 9 : 7}
+                  fill="none"
+                  stroke="#E4E4E7"
+                  strokeWidth={isFocused ? 1.8 : 1.1}
+                  strokeDasharray="3 2"
+                />
+              );
+            }
+            const x1 = sx(fn.x_m);
+            const y1 = sy(fn.y_m);
+            const x2 = sx(tn.x_m);
+            const y2 = sy(tn.y_m);
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2 - 18;
+            return (
+              <path
+                key={m.move_seq}
+                d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
+                fill="none"
+                stroke={isFocused ? "#FFFFFF" : "rgba(228, 228, 231, 0.35)"}
+                strokeWidth={isFocused ? 2.2 : 1.1}
+                strokeDasharray={isFocused ? undefined : "4 3"}
+                markerEnd="url(#sim-move-arrow)"
+              />
+            );
+          })}
+
+        {/* Bay Nodes & Dock */}
+        {nodes.map((n) => {
+          if (n.kind === "intersection") {
+            return (
+              <circle
+                key={n.node_id}
+                cx={sx(n.x_m)}
+                cy={sy(n.y_m)}
+                r={1.7}
+                fill="#52525B"
+              />
+            );
+          }
+          if (n.kind === "dock") {
+            return (
+              <g key={n.node_id}>
+                <rect
+                  x={sx(n.x_m) - 34}
+                  y={sy(n.y_m) - 9}
+                  width={68}
+                  height={18}
+                  rx={3}
+                  fill="#181C24"
+                  stroke="#2DD4BF"
+                  strokeWidth={1.3}
+                />
+                <text
+                  x={sx(n.x_m)}
+                  y={sy(n.y_m) + 3}
+                  textAnchor="middle"
+                  fill="#F4F4F5"
+                  className="text-[8.5px] font-mono font-bold"
+                >
+                  DOCK (p=0)
+                </text>
+              </g>
+            );
+          }
+
+          const bIdx = bayIndex.get(n.node_id) ?? 0;
+          const val =
+            layer2D === "load"
+              ? currentFrame.bay_loads[bIdx] ?? 0
+              : currentFrame.bay_costs[bIdx] ?? 0;
+          const span = Math.max(metricRange.max - metricRange.min, 1e-6);
+          const color = interpolateRamp((val - metricRange.min) / span);
+          const isSel = selectedBayId === n.node_id;
+
+          return (
+            <circle
+              key={n.node_id}
+              cx={sx(n.x_m)}
+              cy={sy(n.y_m)}
+              r={isSel ? 6.2 : 4.0}
+              fill={color}
+              stroke={isSel ? "#FFFFFF" : "#12151B"}
+              strokeWidth={isSel ? 2.0 : 1.0}
+              className="cursor-pointer"
+              style={{ transition: "fill 280ms ease" }}
+              onClick={() => onSelectBay(n.node_id)}
+              onMouseMove={(ev) => onHoverBay(n.node_id, ev)}
+            />
+          );
+        })}
+
+        {animateMoves && (
+          <AnimatedForkliftMarker
+            approvedMoves={approvedMoves}
+            focusedMoveSeq={focusedMoveSeq}
+            nodeById={nodeById}
+            isIso={false}
+          />
+        )}
+      </svg>
+    );
+  }
+);
+
+/* ============================================================================
+   MEMOIZED 2.5D ISOMETRIC RACK LAYER
+   ============================================================================ */
+interface IsoFloorLayerProps {
+  sortedIsoBays: TimelineLayoutNode[];
+  edges: TimelineLayoutEdge[];
+  nodeById: Map<string, TimelineLayoutNode>;
+  bayIndex: Map<string, number>;
+  currentFrame: TimelineFrame;
+  maxHot: number;
+  blockedAisles: number[];
+  selectedBayId: string;
+  animateMoves: boolean;
+  approvedMoves: SlottingMove[];
+  focusedMoveSeq: number | null;
+  onSelectBay: (bayId: string) => void;
+  onHoverBay: (bayId: string | null, ev?: React.MouseEvent<SVGElement>) => void;
+}
+
+const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
+  ({
+    sortedIsoBays,
+    edges,
+    nodeById,
+    bayIndex,
+    currentFrame,
+    maxHot,
+    blockedAisles,
+    selectedBayId,
+    animateMoves,
+    approvedMoves,
+    focusedMoveSeq,
+    onSelectBay,
+    onHoverBay,
+  }) => {
+    const floorGeometry = useMemo(() => {
+      const pts = (arr: [number, number][]) =>
+        arr.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" ");
+      return {
+        slab: pts([
+          isoProject(0, 0, 0),
+          isoProject(100, 0, 0),
+          isoProject(100, 80, 0),
+          isoProject(0, 80, 0),
+        ]),
+        chilled: pts([
+          isoProject(0, 0, 0),
+          isoProject(20, 0, 0),
+          isoProject(20, 80, 0),
+          isoProject(0, 80, 0),
+        ]),
+        heavy: pts([
+          isoProject(80, 0, 0),
+          isoProject(100, 0, 0),
+          isoProject(100, 80, 0),
+          isoProject(80, 80, 0),
+        ]),
+        dockPoly: pts([
+          isoProject(43, -3.5, 0),
+          isoProject(57, -3.5, 0),
+          isoProject(57, 0, 0),
+          isoProject(43, 0, 0),
+        ]),
+        dockLabel: isoProject(50, -5.5, 0),
+        rearMid: isoProject(50, 86, 32),
+        zoneBadges: [
+          {
+            label: "CHILLED · A01–A04",
+            pt: isoProject(10, 84, 34),
+            stroke: "rgba(148, 197, 219, 0.4)",
+            text: "#93C5FD",
+          },
+          {
+            label: "AMBIENT STANDARD · A05–A16",
+            pt: isoProject(50, 84, 34),
+            stroke: "rgba(255, 255, 255, 0.18)",
+            text: "#D4D4D8",
+          },
+          {
+            label: "HEAVY · A17–A20",
+            pt: isoProject(90, 84, 34),
+            stroke: "rgba(217, 179, 130, 0.38)",
+            text: "#D6B48A",
+          },
+        ],
+      };
+    }, []);
+
+    // Precompute isometric rack faces once (only colors change across frames)
+    const rackFacesCache = useMemo(() => {
+      const hw = 0.98;
+      const hd = 1.55;
+      return sortedIsoBays.map((n) => {
+        const rackX = n.x_m + 0.85;
+        return {
+          node: n,
+          tierFaces: [
+            isoBoxFaces(rackX, n.y_m, hw, hd, 0.5, 7.6),
+            isoBoxFaces(rackX, n.y_m, hw, hd, 8.6, 15.7),
+            isoBoxFaces(rackX, n.y_m, hw, hd, 16.7, 23.8),
+          ],
+        };
+      });
+    }, [sortedIsoBays]);
+
+    return (
+      <svg
+        viewBox="0 0 960 560"
+        className="w-full min-w-[740px] h-auto select-none block"
+      >
+        {/* Floor Slab & Zone Outlines */}
+        <polygon
+          points={floorGeometry.slab}
+          fill="#171B23"
+          stroke="rgba(255,255,255,0.12)"
+          strokeWidth={1}
+        />
+        <polygon
+          points={floorGeometry.chilled}
+          fill="rgba(148, 197, 219, 0.04)"
+          stroke="rgba(148, 197, 219, 0.25)"
+          strokeDasharray="4 3"
+          strokeWidth={0.9}
+        />
+        <polygon
+          points={floorGeometry.heavy}
+          fill="rgba(217, 179, 130, 0.035)"
+          stroke="rgba(217, 179, 130, 0.22)"
+          strokeDasharray="4 3"
+          strokeWidth={0.9}
+        />
+
+        {/* Dispatch Dock Platform at (50, 0) */}
+        <polygon
+          points={floorGeometry.dockPoly}
+          fill="#1F242E"
+          stroke="#2DD4BF"
+          strokeWidth={1.3}
+        />
+        <text
+          x={floorGeometry.dockLabel[0]}
+          y={floorGeometry.dockLabel[1] + 10}
+          textAnchor="middle"
+          fill="#F4F4F5"
+          className="text-[9.5px] font-mono font-bold"
+        >
+          DISPATCH DOCK (p=0)
+        </text>
+
+        {/* Floor-Level Physarum Conductance Channels */}
+        {edges.map((e, idx) => {
+          const u = nodeById.get(e.source);
+          const v = nodeById.get(e.target);
+          if (!u || !v) return null;
+          const cond = currentFrame.edge_conductivities[idx] ?? 1.0;
+          const flux = Math.abs(currentFrame.edge_fluxes[idx] ?? 0);
+          const dNorm = Math.max(0.15, Math.min(2.5, cond));
+          const loadRatio = flux / Math.max(e.capacity, 1);
+          const strokeW = e.blocked ? 1.8 : 0.8 + dNorm * 1.5;
+          const strokeColor = e.blocked
+            ? "#E05252"
+            : loadRatio > 0.85
+            ? "#D97706"
+            : dNorm > 1.25
+            ? "#2DD4BF"
+            : "#323946";
+
+          const [x1, y1] = isoProject(u.x_m, u.y_m, 0);
+          const [x2, y2] = isoProject(v.x_m, v.y_m, 0);
+          return (
+            <line
+              key={idx}
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke={strokeColor}
+              strokeWidth={strokeW}
+              strokeDasharray={e.blocked ? "4 3" : undefined}
+              style={{
+                transition: "stroke-width 280ms ease, stroke 280ms ease",
+              }}
+            />
+          );
+        })}
+
+        {/* 240 Three-Tier Isometric Rack Stacks (Painter-Sorted Back to Front) */}
+        {rackFacesCache.map(({ node: n, tierFaces }) => {
+          const bIdx = bayIndex.get(n.node_id) ?? 0;
+          const hotTriple = currentFrame.bay_level_hot[bIdx] ?? [0, 0, 0];
+          const isSel = selectedBayId === n.node_id;
+          const isBlockedAisle =
+            n.aisle_num !== null && blockedAisles.includes(n.aisle_num);
+
+          return (
+            <g
+              key={n.node_id}
+              className="cursor-pointer"
+              opacity={isBlockedAisle ? 0.55 : 1}
+              onClick={() => onSelectBay(n.node_id)}
+              onMouseMove={(ev) => onHoverBay(n.node_id, ev)}
+            >
+              {tierFaces.map((faces, tIdx) => {
+                const col = tierColor(
+                  hotTriple[tIdx] ?? 0,
+                  maxHot,
+                  n.zone_type,
+                  isSel
+                );
+                return (
+                  <g key={tIdx}>
+                    <polygon
+                      points={faces.left}
+                      fill={col.left}
+                      stroke={col.stroke}
+                      strokeWidth={0.55}
+                    />
+                    <polygon
+                      points={faces.right}
+                      fill={col.right}
+                      stroke={col.stroke}
+                      strokeWidth={0.55}
+                    />
+                    <polygon
+                      points={faces.top}
+                      fill={col.top}
+                      stroke={col.stroke}
+                      strokeWidth={0.55}
+                    />
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })}
+
+        {/* Overhead Zone Badges (rendered AFTER racks so text is never occluded) */}
+        {floorGeometry.zoneBadges.map((zb) => (
+          <g
+            key={zb.label}
+            transform={`translate(${zb.pt[0].toFixed(1)}, ${zb.pt[1].toFixed(1)})`}
+            pointerEvents="none"
+          >
+            <rect
+              x={-72}
+              y={-12}
+              width={144}
+              height={17}
+              rx={3}
+              fill="rgba(18, 21, 27, 0.9)"
+              stroke={zb.stroke}
+              strokeWidth={0.9}
+            />
+            <text
+              y={0}
+              textAnchor="middle"
+              fill={zb.text}
+              className="text-[9px] font-mono font-semibold tracking-wide"
+            >
+              {zb.label}
+            </text>
+          </g>
+        ))}
+
+        {/* Overhead Relocation Arcs in 2.5D */}
+        {animateMoves &&
+          approvedMoves.map((m) => {
+            const fn = nodeById.get(slotIdToBayNode(m.from_slot_id));
+            const tn = nodeById.get(slotIdToBayNode(m.to_slot_id));
+            if (!fn || !tn) return null;
+            const isFocused = focusedMoveSeq === m.move_seq;
+            const [x1, y1] = isoProject(fn.x_m + 0.85, fn.y_m, 25);
+            const [x2, y2] = isoProject(tn.x_m + 0.85, tn.y_m, 25);
+            if (fn.node_id === tn.node_id) {
+              return (
+                <circle
+                  key={m.move_seq}
+                  cx={x1}
+                  cy={y1}
+                  r={isFocused ? 8 : 5}
+                  fill="none"
+                  stroke="#E4E4E7"
+                  strokeWidth={isFocused ? 1.8 : 1.0}
+                />
+              );
+            }
+            const mx = (x1 + x2) / 2;
+            const my = Math.min(y1, y2) - 24;
+            return (
+              <path
+                key={m.move_seq}
+                d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
+                fill="none"
+                stroke={isFocused ? "#FFFFFF" : "rgba(244, 244, 245, 0.35)"}
+                strokeWidth={isFocused ? 2.0 : 1.0}
+                strokeDasharray={isFocused ? undefined : "3 3"}
+              />
+            );
+          })}
+
+        {animateMoves && (
+          <AnimatedForkliftMarker
+            approvedMoves={approvedMoves}
+            focusedMoveSeq={focusedMoveSeq}
+            nodeById={nodeById}
+            isIso={true}
+          />
+        )}
+      </svg>
+    );
+  }
+);
+
+/* ============================================================================
+   MEMOIZED TRAJECTORY CHART PANEL
+   ============================================================================ */
+interface TrajectoryChartPanelProps {
+  trajectorySeries: {
+    night: number;
+    static_abc: number;
+    coi: number;
+    morphoslot: number;
+  }[];
+  trajectoryDomain: [number, number];
+  numNights: number;
+  seasonalFlipNight: number;
+  currentNight: number;
+}
+
+const TrajectoryChartPanel: React.FC<TrajectoryChartPanelProps> = React.memo(
+  ({
+    trajectorySeries,
+    trajectoryDomain,
+    numNights,
+    seasonalFlipNight,
+    currentNight,
+  }) => (
+    <div className="lg:col-span-7 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div>
+          <h3 className="text-sm font-semibold text-zinc-900">
+            Mean Pick Walk Distance Trajectory (Night 1 → {numNights})
+          </h3>
+          <p className="text-xs text-zinc-500">
+            Tracks Static ABC vs. Demand COI vs. MORPHOSLOT across the Night{" "}
+            {seasonalFlipNight} seasonal shift
+          </p>
+        </div>
+      </div>
+      <div className="h-64">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart
+            data={trajectorySeries}
+            margin={{ top: 10, right: 16, left: 0, bottom: 16 }}
+          >
+            <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
+            <XAxis
+              dataKey="night"
+              tick={{ fontSize: 11, fill: "#71717A" }}
+              tickFormatter={(v) => `N${v}`}
+            />
+            <YAxis
+              domain={trajectoryDomain}
+              tick={{ fontSize: 11, fill: "#71717A" }}
+              unit=" m"
+              width={52}
+            />
+            <Tooltip
+              formatter={(val: number) => `${val.toFixed(2)} m`}
+              labelFormatter={(l) => `Night ${l}`}
+              contentStyle={{
+                backgroundColor: "#12151B",
+                borderColor: "#27272A",
+                borderRadius: "6px",
+                fontSize: "11px",
+                color: "#F4F4F5",
+              }}
+            />
+            <Legend
+              verticalAlign="top"
+              align="right"
+              height={26}
+              wrapperStyle={{ fontSize: 11 }}
+            />
+            <ReferenceLine
+              x={seasonalFlipNight}
+              stroke="#B45309"
+              strokeDasharray="4 4"
+              label={{
+                value: "Seasonal Flip",
+                position: "insideTopLeft",
+                fill: "#B45309",
+                fontSize: 10,
+              }}
+            />
+            <ReferenceLine x={currentNight} stroke="#18181B" strokeWidth={1.5} />
+            <Line
+              type="monotone"
+              dataKey="static_abc"
+              name="Static ABC"
+              stroke="#A1A1AA"
+              strokeDasharray="4 3"
+              strokeWidth={1.8}
+              dot={false}
+            />
+            <Line
+              type="monotone"
+              dataKey="coi"
+              name="Demand COI"
+              stroke="#52525B"
+              strokeWidth={1.8}
+              dot={false}
+            />
+            <Line
+              type="monotone"
+              dataKey="morphoslot"
+              name="MORPHOSLOT"
+              stroke="#0F766E"
+              strokeWidth={2.5}
+              dot={{ r: 2 }}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  )
+);
+
+/* ============================================================================
+   MEMOIZED STATIC BACKDROP FOR S-SHAPE PICKER RACE
+   ============================================================================ */
+const RaceFloorBackdrop: React.FC<{ blockedAisles: number[] }> = React.memo(
+  ({ blockedAisles }) => (
+    <>
+      <rect x={0} y={0} width={SVG_W} height={SVG_H} fill="#12151B" />
+      {Array.from({ length: 20 }, (_, i) => {
+        const x = 5.0 * (i + 0.5);
+        const isBlk = blockedAisles.includes(i + 1);
+        return (
+          <g key={i}>
+            <line
+              x1={sx(x)}
+              y1={sy(0)}
+              x2={sx(x)}
+              y2={sy(80)}
+              stroke={isBlk ? "rgba(224,82,82,0.5)" : "rgba(255,255,255,0.08)"}
+              strokeWidth={isBlk ? 1.8 : 1}
+              strokeDasharray={isBlk ? "4 3" : undefined}
+            />
+            <text
+              x={sx(x)}
+              y={sy(80) - 8}
+              textAnchor="middle"
+              fill="#71717A"
+              className="text-[7.5px] font-mono"
+            >
+              {i + 1}
+            </text>
+          </g>
+        );
+      })}
+      {[0, 40, 80].map((cy) => (
+        <line
+          key={cy}
+          x1={sx(2.5)}
+          y1={sy(cy)}
+          x2={sx(97.5)}
+          y2={sy(cy)}
+          stroke="rgba(255,255,255,0.12)"
+          strokeWidth={1.2}
+        />
+      ))}
+    </>
+  )
+);
+
+/* ============================================================================
+   MAIN FLOOR SIMULATOR TAB
+   ============================================================================ */
 export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
   timeline,
   params,
@@ -267,7 +1167,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playSpeed, setPlaySpeed] = useState<0.5 | 1 | 2>(1);
   const [animateMoves, setAnimateMoves] = useState<boolean>(true);
-  const [forkliftPhase, setForkliftPhase] = useState<number>(0);
   const [selectedBayId, setSelectedBayId] = useState<string>("B_10_01");
   const [focusedMoveSeq, setFocusedMoveSeq] = useState<number | null>(null);
   const [hoverBay, setHoverBay] = useState<{
@@ -284,7 +1183,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  // Reset playback cursors cleanly when new timeline data arrives
   useEffect(() => {
     if (!timeline || timeline.frames.length === 0) return;
     setNightIdx(timeline.frames.length - 1);
@@ -311,27 +1209,11 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     return () => window.clearInterval(id);
   }, [isPlaying, playSpeed, timeline]);
 
-  // Smooth forklift animation loop in Mode 1
-  useEffect(() => {
-    if (simMode !== "timelapse" || !animateMoves || !timeline) return;
-    let raf = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = (now - last) / 1000;
-      last = now;
-      setForkliftPhase((p) => (p + dt * 0.22) % 1);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [simMode, animateMoves, timeline]);
-
   const currentFrame: TimelineFrame | null = useMemo(() => {
     if (!timeline || timeline.frames.length === 0) return null;
     return timeline.frames[Math.min(nightIdx, timeline.frames.length - 1)];
   }, [timeline, nightIdx]);
 
-  // Layout lookup maps
   const layoutMaps = useMemo(() => {
     if (!timeline) {
       return {
@@ -360,9 +1242,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
   const bayMetricRange = useMemo(() => {
     if (!currentFrame) return { min: 0, max: 10, maxHot: 10 };
     const arr =
-      layer2D === "load"
-        ? currentFrame.bay_loads
-        : currentFrame.bay_costs;
+      layer2D === "load" ? currentFrame.bay_loads : currentFrame.bay_costs;
     const min = arr.length ? Math.min(...arr) : 0;
     const max = arr.length ? Math.max(...arr) : 10;
     let maxHot = 1;
@@ -379,28 +1259,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     [currentFrame]
   );
 
-  // Active forklift position from focusedMoveSeq or cycling through approvedMoves
-  const activeForklift = useMemo(() => {
-    if (!animateMoves || approvedMoves.length === 0) return null;
-    let mv: SlottingMove;
-    let localP = forkliftPhase;
-    if (focusedMoveSeq !== null) {
-      const found = approvedMoves.find((m) => m.move_seq === focusedMoveSeq);
-      mv = found ?? approvedMoves[0];
-    } else {
-      const idx = Math.floor(forkliftPhase * approvedMoves.length) % approvedMoves.length;
-      mv = approvedMoves[idx];
-      localP = (forkliftPhase * approvedMoves.length) % 1;
-    }
-    const fn = layoutMaps.nodeById.get(slotIdToBayNode(mv.from_slot_id));
-    const tn = layoutMaps.nodeById.get(slotIdToBayNode(mv.to_slot_id));
-    if (!fn || !tn) return null;
-    const wps = orthogonalAisleWaypoints(fn.x_m, fn.y_m, tn.x_m, tn.y_m);
-    const pos = samplePolylineAt(wps, localP);
-    return { move: mv, x: pos.x, y: pos.y, fromNode: fn, toNode: tn };
-  }, [animateMoves, approvedMoves, focusedMoveSeq, forkliftPhase, layoutMaps.nodeById]);
-
-  // Trajectory chart series across all nights
   const trajectorySeries = useMemo(() => {
     if (!timeline) return [];
     return timeline.frames.map((fr) => ({
@@ -413,11 +1271,14 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
 
   const trajectoryDomain = useMemo<[number, number]>(() => {
     if (trajectorySeries.length === 0) return [240, 310];
-    const all = trajectorySeries.flatMap((d) => [d.static_abc, d.coi, d.morphoslot]);
+    const all = trajectorySeries.flatMap((d) => [
+      d.static_abc,
+      d.coi,
+      d.morphoslot,
+    ]);
     return [Math.floor(Math.min(...all) - 4), Math.ceil(Math.max(...all) + 4)];
   }, [trajectorySeries]);
 
-  // Mode 2: Selected Order Race calculations
   const activeOrder = useMemo(() => {
     if (!timeline || timeline.sample_orders.length === 0) return null;
     return timeline.sample_orders[
@@ -436,21 +1297,28 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     };
   }, [activeOrder]);
 
+  // Capped ~24fps ticker for Mode 2 S-Shape Race
   useEffect(() => {
     if (simMode !== "race" || !racePlaying || !activeOrder) return;
     let raf = 0;
     let last = performance.now();
+    let accDt = 0;
     const tick = (now: number) => {
       const dt = (now - last) / 1000;
       last = now;
-      setRaceTimeSec((prev) => {
-        const next = prev + dt * 16 * raceSpeed;
-        if (next >= raceTotals.maxSec) {
-          setRacePlaying(false);
-          return raceTotals.maxSec;
-        }
-        return next;
-      });
+      accDt += dt;
+      if (accDt >= 0.04) {
+        const step = accDt * 16 * raceSpeed;
+        accDt = 0;
+        setRaceTimeSec((prev) => {
+          const next = prev + step;
+          if (next >= raceTotals.maxSec) {
+            setRacePlaying(false);
+            return raceTotals.maxSec;
+          }
+          return next;
+        });
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -473,26 +1341,38 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     void onRunTimeline(next);
   };
 
-  const toggleAisleBlock = (aisleNum: number) => {
-    const exists = params.blocked_aisles.includes(aisleNum);
-    const nextBlocked = exists
-      ? params.blocked_aisles.filter((a) => a !== aisleNum)
-      : [...params.blocked_aisles, aisleNum].sort((a, b) => a - b);
-    const next = { ...params, blocked_aisles: nextBlocked };
-    onParamsChange(next);
-    void onRunTimeline(next);
-  };
+  const toggleAisleBlock = useCallback(
+    (aisleNum: number) => {
+      const exists = params.blocked_aisles.includes(aisleNum);
+      const nextBlocked = exists
+        ? params.blocked_aisles.filter((a) => a !== aisleNum)
+        : [...params.blocked_aisles, aisleNum].sort((a, b) => a - b);
+      const next = { ...params, blocked_aisles: nextBlocked };
+      onParamsChange(next);
+      void onRunTimeline(next);
+    },
+    [params, onParamsChange, onRunTimeline]
+  );
 
-  // 2D SVG transform constants (100m x 80m)
-  const padX = 52;
-  const padTop = 38;
-  const padBottom = 36;
-  const scaleX = 8.4;
-  const scaleY = 4.9;
-  const svgW = 100 * scaleX + padX * 2;
-  const svgH = 80 * scaleY + padTop + padBottom;
-  const sx = (x: number) => padX + x * scaleX;
-  const sy = (y: number) => padTop + (80 - y) * scaleY;
+  const handleHoverBay = useCallback(
+    (bayId: string | null, ev?: React.MouseEvent<SVGElement>) => {
+      if (!bayId || !ev) {
+        setHoverBay(null);
+        return;
+      }
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const x = Math.min(Math.max(ev.clientX - rect.left + 12, 12), rect.width - 210);
+      const y = Math.min(Math.max(ev.clientY - rect.top - 12, 12), rect.height - 90);
+      setHoverBay((prev) => {
+        if (prev && prev.bayId === bayId && Math.abs(prev.x - x) < 6 && Math.abs(prev.y - y) < 6) {
+          return prev;
+        }
+        return { bayId, x, y };
+      });
+    },
+    []
+  );
 
   const selectedBayNode = layoutMaps.nodeById.get(selectedBayId) ?? null;
   const selectedBayIdx = layoutMaps.bayIndex.get(selectedBayId);
@@ -584,14 +1464,20 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               value={params.num_skus}
               disabled={loading}
               onChange={(e) => {
-                const next = { ...params, num_skus: Number(e.target.value) };
+                const val = Number(e.target.value);
+                const next = {
+                  ...params,
+                  num_skus: val,
+                  orders_per_night: val >= 2000 ? 240 : 160,
+                };
                 onParamsChange(next);
                 void onRunTimeline(next);
               }}
               className="bg-transparent font-mono font-semibold text-zinc-900 focus:outline-none"
             >
+              <option value={1200}>1,200 (Fast)</option>
               <option value={2000}>2,000</option>
-              <option value={4000}>4,000</option>
+              <option value={4000}>4,000 (Full)</option>
             </select>
           </label>
 
@@ -789,580 +1675,39 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               )}
 
               {floorView === "2d" ? (
-                /* ---------------- 2D BLUEPRINT VIEW ---------------- */
-                <svg
-                  viewBox={`0 0 ${svgW} ${svgH}`}
-                  className="w-full min-w-[720px] h-auto select-none block"
-                >
-                  <defs>
-                    <pattern
-                      id="simCadGrid"
-                      width={scaleX * 5}
-                      height={scaleY * 5}
-                      patternUnits="userSpaceOnUse"
-                    >
-                      <path
-                        d={`M ${scaleX * 5} 0 L 0 0 0 ${scaleY * 5}`}
-                        fill="none"
-                        stroke="rgba(255,255,255,0.045)"
-                        strokeWidth="0.8"
-                      />
-                    </pattern>
-                    <marker
-                      id="sim-move-arrow"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="5"
-                      markerHeight="5"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#E4E4E7" />
-                    </marker>
-                  </defs>
-
-                  <rect x={0} y={0} width={svgW} height={svgH} fill="url(#simCadGrid)" />
-
-                  {/* Zone Hairline Frames */}
-                  {[
-                    {
-                      label: "CHILLED ZONE (A01–A04 · Zs LOCKED)",
-                      x0: 0,
-                      w: 20,
-                      stroke: "rgba(148, 197, 219, 0.25)",
-                      text: "#93C5FD",
-                    },
-                    {
-                      label: "AMBIENT STANDARD (A05–A16)",
-                      x0: 20,
-                      w: 60,
-                      stroke: "rgba(255, 255, 255, 0.10)",
-                      text: "#A1A1AA",
-                    },
-                    {
-                      label: "AMBIENT HEAVY (A17–A20)",
-                      x0: 80,
-                      w: 20,
-                      stroke: "rgba(217, 179, 130, 0.24)",
-                      text: "#D6B48A",
-                    },
-                  ].map((z) => (
-                    <g key={z.label}>
-                      <rect
-                        x={sx(z.x0)}
-                        y={sy(80)}
-                        width={z.w * scaleX}
-                        height={80 * scaleY}
-                        fill="none"
-                        stroke={z.stroke}
-                        strokeDasharray="4 4"
-                        strokeWidth={1}
-                        rx={2}
-                      />
-                      <text
-                        x={sx(z.x0 + z.w / 2)}
-                        y={sy(80) - 22}
-                        textAnchor="middle"
-                        fill={z.text}
-                        className="text-[9.5px] font-medium tracking-wider"
-                      >
-                        {z.label}
-                      </text>
-                    </g>
-                  ))}
-
-                  {/* Interactive Aisle Chips A01..A20 */}
-                  {Array.from({ length: 20 }, (_, i) => {
-                    const aNum = i + 1;
-                    const x = 5.0 * (i + 0.5);
-                    const isBlk = params.blocked_aisles.includes(aNum);
-                    return (
-                      <g
-                        key={aNum}
-                        className="cursor-pointer"
-                        onClick={() => toggleAisleBlock(aNum)}
-                      >
-                        <rect
-                          x={sx(x) - 13}
-                          y={sy(80) - 15}
-                          width={26}
-                          height={13}
-                          rx={2}
-                          fill={isBlk ? "rgba(224, 82, 82, 0.2)" : "rgba(255,255,255,0.04)"}
-                          stroke={isBlk ? "#E05252" : "rgba(255,255,255,0.14)"}
-                          strokeWidth={0.8}
-                        />
-                        <text
-                          x={sx(x)}
-                          y={sy(80) - 6}
-                          textAnchor="middle"
-                          fill={isBlk ? "#FCA5A5" : "#A1A1AA"}
-                          className="text-[8px] font-mono font-semibold"
-                        >
-                          A{String(aNum).padStart(2, "0")}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {/* Physarum Conductance Edges */}
-                  {timeline.layout.edges.map((e, idx) => {
-                    const u = layoutMaps.nodeById.get(e.source);
-                    const v = layoutMaps.nodeById.get(e.target);
-                    if (!u || !v) return null;
-                    const cond = currentFrame.edge_conductivities[idx] ?? 1.0;
-                    const flux = Math.abs(currentFrame.edge_fluxes[idx] ?? 0);
-                    const dNorm = Math.max(0.15, Math.min(2.5, cond));
-                    const loadRatio = flux / Math.max(e.capacity, 1);
-                    const strokeW = e.blocked ? 2.0 : 0.9 + dNorm * 2.0;
-                    const strokeColor = e.blocked
-                      ? "#E05252"
-                      : loadRatio > 0.85
-                      ? "#D97706"
-                      : dNorm > 1.25
-                      ? "#2DD4BF"
-                      : layer2D === "conductivity" && dNorm > 1.05
-                      ? "#5EEAD4"
-                      : "#3F4756";
-
-                    return (
-                      <line
-                        key={idx}
-                        x1={sx(u.x_m)}
-                        y1={sy(u.y_m)}
-                        x2={sx(v.x_m)}
-                        y2={sy(v.y_m)}
-                        stroke={strokeColor}
-                        strokeWidth={strokeW}
-                        strokeOpacity={e.blocked ? 0.9 : 0.85}
-                        strokeDasharray={e.blocked ? "4 3" : undefined}
-                        style={{
-                          transition: "stroke-width 280ms ease, stroke 280ms ease",
-                        }}
-                      />
-                    );
-                  })}
-
-                  {/* Relocation Arcs for Current Night */}
-                  {animateMoves &&
-                    approvedMoves.map((m) => {
-                      const fn = layoutMaps.nodeById.get(slotIdToBayNode(m.from_slot_id));
-                      const tn = layoutMaps.nodeById.get(slotIdToBayNode(m.to_slot_id));
-                      if (!fn || !tn) return null;
-                      const isFocused = focusedMoveSeq === m.move_seq;
-                      if (fn.node_id === tn.node_id) {
-                        return (
-                          <circle
-                            key={m.move_seq}
-                            cx={sx(fn.x_m)}
-                            cy={sy(fn.y_m)}
-                            r={isFocused ? 9 : 7}
-                            fill="none"
-                            stroke="#E4E4E7"
-                            strokeWidth={isFocused ? 1.8 : 1.1}
-                            strokeDasharray="3 2"
-                          />
-                        );
-                      }
-                      const x1 = sx(fn.x_m);
-                      const y1 = sy(fn.y_m);
-                      const x2 = sx(tn.x_m);
-                      const y2 = sy(tn.y_m);
-                      const mx = (x1 + x2) / 2;
-                      const my = (y1 + y2) / 2 - 18;
-                      return (
-                        <path
-                          key={m.move_seq}
-                          d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
-                          fill="none"
-                          stroke={isFocused ? "#FFFFFF" : "rgba(228, 228, 231, 0.35)"}
-                          strokeWidth={isFocused ? 2.2 : 1.1}
-                          strokeDasharray={isFocused ? undefined : "4 3"}
-                          markerEnd="url(#sim-move-arrow)"
-                        />
-                      );
-                    })}
-
-                  {/* Bay Nodes & Dock */}
-                  {timeline.layout.nodes.map((n) => {
-                    if (n.kind === "intersection") {
-                      return (
-                        <circle
-                          key={n.node_id}
-                          cx={sx(n.x_m)}
-                          cy={sy(n.y_m)}
-                          r={1.7}
-                          fill="#52525B"
-                        />
-                      );
-                    }
-                    if (n.kind === "dock") {
-                      return (
-                        <g key={n.node_id}>
-                          <rect
-                            x={sx(n.x_m) - 34}
-                            y={sy(n.y_m) - 9}
-                            width={68}
-                            height={18}
-                            rx={3}
-                            fill="#181C24"
-                            stroke="#2DD4BF"
-                            strokeWidth={1.3}
-                          />
-                          <text
-                            x={sx(n.x_m)}
-                            y={sy(n.y_m) + 3}
-                            textAnchor="middle"
-                            fill="#F4F4F5"
-                            className="text-[8.5px] font-mono font-bold"
-                          >
-                            DOCK (p=0)
-                          </text>
-                        </g>
-                      );
-                    }
-
-                    const bIdx = layoutMaps.bayIndex.get(n.node_id) ?? 0;
-                    const val =
-                      layer2D === "load"
-                        ? currentFrame.bay_loads[bIdx] ?? 0
-                        : currentFrame.bay_costs[bIdx] ?? 0;
-                    const span = Math.max(bayMetricRange.max - bayMetricRange.min, 1e-6);
-                    const color = interpolateRamp((val - bayMetricRange.min) / span);
-                    const isSel = selectedBayId === n.node_id;
-
-                    return (
-                      <circle
-                        key={n.node_id}
-                        cx={sx(n.x_m)}
-                        cy={sy(n.y_m)}
-                        r={isSel ? 6.2 : 4.0}
-                        fill={color}
-                        stroke={isSel ? "#FFFFFF" : "#12151B"}
-                        strokeWidth={isSel ? 2.0 : 1.0}
-                        className="cursor-pointer"
-                        style={{ transition: "fill 280ms ease" }}
-                        onClick={() => setSelectedBayId(n.node_id)}
-                        onMouseMove={(ev) => {
-                          const rect = stageRef.current?.getBoundingClientRect();
-                          if (!rect) return;
-                          setHoverBay({
-                            bayId: n.node_id,
-                            x: Math.min(Math.max(ev.clientX - rect.left + 12, 12), rect.width - 210),
-                            y: Math.min(Math.max(ev.clientY - rect.top - 12, 12), rect.height - 90),
-                          });
-                        }}
-                      />
-                    );
-                  })}
-
-                  {/* Animated Night-Shift Forklift */}
-                  {activeForklift && (
-                    <g
-                      transform={`translate(${sx(activeForklift.x)}, ${sy(activeForklift.y)})`}
-                      pointerEvents="none"
-                    >
-                      <circle r={8} fill="rgba(217, 119, 6, 0.22)" />
-                      <rect
-                        x={-5}
-                        y={-4}
-                        width={10}
-                        height={8}
-                        rx={1.5}
-                        fill="#D97706"
-                        stroke="#FFFFFF"
-                        strokeWidth={1.1}
-                      />
-                      <text
-                        y={-9}
-                        textAnchor="middle"
-                        fill="#FDE68A"
-                        className="text-[7.5px] font-mono font-bold"
-                      >
-                        {activeForklift.move.sku_id}
-                      </text>
-                    </g>
-                  )}
-                </svg>
+                <BlueprintFloorLayer
+                  nodes={timeline.layout.nodes}
+                  edges={timeline.layout.edges}
+                  nodeById={layoutMaps.nodeById}
+                  bayIndex={layoutMaps.bayIndex}
+                  currentFrame={currentFrame}
+                  layer2D={layer2D}
+                  metricRange={bayMetricRange}
+                  blockedAisles={params.blocked_aisles}
+                  selectedBayId={selectedBayId}
+                  animateMoves={animateMoves}
+                  approvedMoves={approvedMoves}
+                  focusedMoveSeq={focusedMoveSeq}
+                  onToggleAisleBlock={toggleAisleBlock}
+                  onSelectBay={setSelectedBayId}
+                  onHoverBay={handleHoverBay}
+                />
               ) : (
-                /* ---------------- 2.5D ISOMETRIC RACK VIEW ---------------- */
-                <svg
-                  viewBox="0 0 960 510"
-                  className="w-full min-w-[740px] h-auto select-none block"
-                >
-                  {/* Isometric Floor Slab (100m x 80m) */}
-                  {(() => {
-                    const p1 = isoProject(0, 0, 0);
-                    const p2 = isoProject(100, 0, 0);
-                    const p3 = isoProject(100, 80, 0);
-                    const p4 = isoProject(0, 80, 0);
-                    const ch1 = isoProject(0, 0, 0);
-                    const ch2 = isoProject(20, 0, 0);
-                    const ch3 = isoProject(20, 80, 0);
-                    const ch4 = isoProject(0, 80, 0);
-                    const hv1 = isoProject(80, 0, 0);
-                    const hv2 = isoProject(100, 0, 0);
-                    const hv3 = isoProject(100, 80, 0);
-                    const hv4 = isoProject(80, 80, 0);
-                    const dockP = isoProject(50, 0, 0);
-                    const rearP = isoProject(50, 80, 0);
-
-                    const pts = (arr: [number, number][]) =>
-                      arr.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" ");
-
-                    return (
-                      <g>
-                        <polygon
-                          points={pts([p1, p2, p3, p4])}
-                          fill="#171B23"
-                          stroke="rgba(255,255,255,0.12)"
-                          strokeWidth={1}
-                        />
-                        {/* Chilled zone floor outline */}
-                        <polygon
-                          points={pts([ch1, ch2, ch3, ch4])}
-                          fill="rgba(148, 197, 219, 0.04)"
-                          stroke="rgba(148, 197, 219, 0.25)"
-                          strokeDasharray="4 3"
-                          strokeWidth={0.9}
-                        />
-                        {/* Heavy zone floor outline */}
-                        <polygon
-                          points={pts([hv1, hv2, hv3, hv4])}
-                          fill="rgba(217, 179, 130, 0.035)"
-                          stroke="rgba(217, 179, 130, 0.22)"
-                          strokeDasharray="4 3"
-                          strokeWidth={0.9}
-                        />
-                        {/* Zone Labels */}
-                        <text
-                          x={isoProject(10, 84, 0)[0]}
-                          y={isoProject(10, 84, 0)[1]}
-                          textAnchor="middle"
-                          fill="#93C5FD"
-                          className="text-[9.5px] font-medium"
-                        >
-                          CHILLED (A01–A04)
-                        </text>
-                        <text
-                          x={isoProject(50, 84, 0)[0]}
-                          y={isoProject(50, 84, 0)[1]}
-                          textAnchor="middle"
-                          fill="#A1A1AA"
-                          className="text-[9.5px] font-medium"
-                        >
-                          AMBIENT STANDARD (A05–A16)
-                        </text>
-                        <text
-                          x={isoProject(90, 84, 0)[0]}
-                          y={isoProject(90, 84, 0)[1]}
-                          textAnchor="middle"
-                          fill="#D6B48A"
-                          className="text-[9.5px] font-medium"
-                        >
-                          HEAVY (A17–A20)
-                        </text>
-                        <text
-                          x={rearP[0] - 58}
-                          y={rearP[1] - 12}
-                          fill="#71717A"
-                          className="text-[9px] font-mono"
-                        >
-                          80m Rear Cross-Aisle
-                        </text>
-
-                        {/* Dispatch Dock Platform at (50, 0) */}
-                        <polygon
-                          points={pts([
-                            isoProject(43, -3.5, 0),
-                            isoProject(57, -3.5, 0),
-                            isoProject(57, 0, 0),
-                            isoProject(43, 0, 0),
-                          ])}
-                          fill="#1F242E"
-                          stroke="#2DD4BF"
-                          strokeWidth={1.3}
-                        />
-                        <text
-                          x={dockP[0] - 4}
-                          y={dockP[1] + 15}
-                          textAnchor="middle"
-                          fill="#F4F4F5"
-                          className="text-[9.5px] font-mono font-bold"
-                        >
-                          DISPATCH DOCK (p=0)
-                        </text>
-                      </g>
-                    );
-                  })()}
-
-                  {/* Floor-Level Physarum Conductance Channels */}
-                  {timeline.layout.edges.map((e, idx) => {
-                    const u = layoutMaps.nodeById.get(e.source);
-                    const v = layoutMaps.nodeById.get(e.target);
-                    if (!u || !v) return null;
-                    const cond = currentFrame.edge_conductivities[idx] ?? 1.0;
-                    const flux = Math.abs(currentFrame.edge_fluxes[idx] ?? 0);
-                    const dNorm = Math.max(0.15, Math.min(2.5, cond));
-                    const loadRatio = flux / Math.max(e.capacity, 1);
-                    const strokeW = e.blocked ? 1.8 : 0.8 + dNorm * 1.5;
-                    const strokeColor = e.blocked
-                      ? "#E05252"
-                      : loadRatio > 0.85
-                      ? "#D97706"
-                      : dNorm > 1.25
-                      ? "#2DD4BF"
-                      : "#323946";
-
-                    const [x1, y1] = isoProject(u.x_m, u.y_m, 0);
-                    const [x2, y2] = isoProject(v.x_m, v.y_m, 0);
-                    return (
-                      <line
-                        key={idx}
-                        x1={x1}
-                        y1={y1}
-                        x2={x2}
-                        y2={y2}
-                        stroke={strokeColor}
-                        strokeWidth={strokeW}
-                        strokeDasharray={e.blocked ? "4 3" : undefined}
-                        style={{
-                          transition: "stroke-width 280ms ease, stroke 280ms ease",
-                        }}
-                      />
-                    );
-                  })}
-
-                  {/* 240 Three-Tier Isometric Rack Stacks (Painter-Sorted Back to Front) */}
-                  {layoutMaps.sortedIsoBays.map((n) => {
-                    const bIdx = layoutMaps.bayIndex.get(n.node_id) ?? 0;
-                    const hotTriple = currentFrame.bay_level_hot[bIdx] ?? [0, 0, 0];
-                    const isSel = selectedBayId === n.node_id;
-                    const isBlockedAisle =
-                      n.aisle_num !== null && params.blocked_aisles.includes(n.aisle_num);
-
-                    // Offset rack prism slightly beside aisle centerline so floor veins stay visible
-                    const rackX = n.x_m + 0.9;
-                    const hw = 1.05;
-                    const hd = 1.65;
-                    const tiers: [number, number, number][] = [
-                      [0.5, 8.0, hotTriple[0]], // G: Ground Golden Zone
-                      [9.2, 16.7, hotTriple[1]], // M: Mid Level
-                      [17.9, 25.4, hotTriple[2]], // H: High Reserve
-                    ];
-
-                    return (
-                      <g
-                        key={n.node_id}
-                        className="cursor-pointer"
-                        opacity={isBlockedAisle ? 0.55 : 1}
-                        onClick={() => setSelectedBayId(n.node_id)}
-                        onMouseMove={(ev) => {
-                          const rect = stageRef.current?.getBoundingClientRect();
-                          if (!rect) return;
-                          setHoverBay({
-                            bayId: n.node_id,
-                            x: Math.min(Math.max(ev.clientX - rect.left + 12, 12), rect.width - 210),
-                            y: Math.min(Math.max(ev.clientY - rect.top - 12, 12), rect.height - 90),
-                          });
-                        }}
-                      >
-                        {tiers.map(([z0, z1, hVal], tIdx) => {
-                          const faces = isoBoxFaces(rackX, n.y_m, hw, hd, z0, z1);
-                          const col = tierColor(
-                            hVal,
-                            bayMetricRange.maxHot,
-                            n.zone_type,
-                            isSel
-                          );
-                          return (
-                            <g key={tIdx}>
-                              <polygon
-                                points={faces.left}
-                                fill={col.left}
-                                stroke={col.stroke}
-                                strokeWidth={0.55}
-                              />
-                              <polygon
-                                points={faces.right}
-                                fill={col.right}
-                                stroke={col.stroke}
-                                strokeWidth={0.55}
-                              />
-                              <polygon
-                                points={faces.top}
-                                fill={col.top}
-                                stroke={col.stroke}
-                                strokeWidth={0.55}
-                              />
-                            </g>
-                          );
-                        })}
-                      </g>
-                    );
-                  })}
-
-                  {/* Overhead Relocation Arcs in 2.5D */}
-                  {animateMoves &&
-                    approvedMoves.map((m) => {
-                      const fn = layoutMaps.nodeById.get(slotIdToBayNode(m.from_slot_id));
-                      const tn = layoutMaps.nodeById.get(slotIdToBayNode(m.to_slot_id));
-                      if (!fn || !tn) return null;
-                      const isFocused = focusedMoveSeq === m.move_seq;
-                      const [x1, y1] = isoProject(fn.x_m + 0.9, fn.y_m, 26);
-                      const [x2, y2] = isoProject(tn.x_m + 0.9, tn.y_m, 26);
-                      if (fn.node_id === tn.node_id) {
-                        return (
-                          <circle
-                            key={m.move_seq}
-                            cx={x1}
-                            cy={y1}
-                            r={isFocused ? 8 : 5}
-                            fill="none"
-                            stroke="#E4E4E7"
-                            strokeWidth={isFocused ? 1.8 : 1.0}
-                          />
-                        );
-                      }
-                      const mx = (x1 + x2) / 2;
-                      const my = Math.min(y1, y2) - 24;
-                      return (
-                        <path
-                          key={m.move_seq}
-                          d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
-                          fill="none"
-                          stroke={isFocused ? "#FFFFFF" : "rgba(244, 244, 245, 0.35)"}
-                          strokeWidth={isFocused ? 2.0 : 1.0}
-                          strokeDasharray={isFocused ? undefined : "3 3"}
-                        />
-                      );
-                    })}
-
-                  {/* Isometric Animated Forklift on Floor */}
-                  {activeForklift &&
-                    (() => {
-                      const [fx, fy] = isoProject(activeForklift.x, activeForklift.y, 4);
-                      return (
-                        <g transform={`translate(${fx}, ${fy})`} pointerEvents="none">
-                          <circle r={7} fill="rgba(217, 119, 6, 0.28)" />
-                          <circle
-                            r={3.8}
-                            fill="#D97706"
-                            stroke="#FFFFFF"
-                            strokeWidth={1.1}
-                          />
-                          <text
-                            y={-9}
-                            textAnchor="middle"
-                            fill="#FDE68A"
-                            className="text-[8px] font-mono font-bold"
-                          >
-                            {activeForklift.move.sku_id}
-                          </text>
-                        </g>
-                      );
-                    })()}
-                </svg>
+                <IsoFloorLayer
+                  sortedIsoBays={layoutMaps.sortedIsoBays}
+                  edges={timeline.layout.edges}
+                  nodeById={layoutMaps.nodeById}
+                  bayIndex={layoutMaps.bayIndex}
+                  currentFrame={currentFrame}
+                  maxHot={bayMetricRange.maxHot}
+                  blockedAisles={params.blocked_aisles}
+                  selectedBayId={selectedBayId}
+                  animateMoves={animateMoves}
+                  approvedMoves={approvedMoves}
+                  focusedMoveSeq={focusedMoveSeq}
+                  onSelectBay={setSelectedBayId}
+                  onHoverBay={handleHoverBay}
+                />
               )}
 
               {/* Hover Telemetry Tooltip */}
@@ -1541,100 +1886,13 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
 
           {/* Lower Split: Trajectory Chart + 3-Tier Rack Inspector */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left: Multi-Night Trajectory Chart */}
-            <div className="lg:col-span-7 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-zinc-900">
-                    Mean Pick Walk Distance Trajectory (Night 1 →{" "}
-                    {timeline.metadata.num_nights})
-                  </h3>
-                  <p className="text-xs text-zinc-500">
-                    Tracks Static ABC vs. Demand COI vs. MORPHOSLOT across the Night{" "}
-                    {timeline.metadata.seasonal_flip_night} seasonal shift
-                  </p>
-                </div>
-              </div>
-              <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={trajectorySeries}
-                    margin={{ top: 10, right: 16, left: 0, bottom: 16 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
-                    <XAxis
-                      dataKey="night"
-                      tick={{ fontSize: 11, fill: "#71717A" }}
-                      tickFormatter={(v) => `N${v}`}
-                    />
-                    <YAxis
-                      domain={trajectoryDomain}
-                      tick={{ fontSize: 11, fill: "#71717A" }}
-                      unit=" m"
-                      width={52}
-                    />
-                    <Tooltip
-                      formatter={(val: number) => `${val.toFixed(2)} m`}
-                      labelFormatter={(l) => `Night ${l}`}
-                      contentStyle={{
-                        backgroundColor: "#12151B",
-                        borderColor: "#27272A",
-                        borderRadius: "6px",
-                        fontSize: "11px",
-                        color: "#F4F4F5",
-                      }}
-                    />
-                    <Legend
-                      verticalAlign="top"
-                      align="right"
-                      height={26}
-                      wrapperStyle={{ fontSize: 11 }}
-                    />
-                    <ReferenceLine
-                      x={timeline.metadata.seasonal_flip_night}
-                      stroke="#B45309"
-                      strokeDasharray="4 4"
-                      label={{
-                        value: "Seasonal Flip",
-                        position: "insideTopLeft",
-                        fill: "#B45309",
-                        fontSize: 10,
-                      }}
-                    />
-                    <ReferenceLine
-                      x={currentFrame.night_day}
-                      stroke="#18181B"
-                      strokeWidth={1.5}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="static_abc"
-                      name="Static ABC"
-                      stroke="#A1A1AA"
-                      strokeDasharray="4 3"
-                      strokeWidth={1.8}
-                      dot={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="coi"
-                      name="Demand COI"
-                      stroke="#52525B"
-                      strokeWidth={1.8}
-                      dot={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="morphoslot"
-                      name="MORPHOSLOT"
-                      stroke="#0F766E"
-                      strokeWidth={2.5}
-                      dot={{ r: 2 }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+            <TrajectoryChartPanel
+              trajectorySeries={trajectorySeries}
+              trajectoryDomain={trajectoryDomain}
+              numNights={timeline.metadata.num_nights}
+              seasonalFlipNight={timeline.metadata.seasonal_flip_night}
+              currentNight={currentFrame.night_day}
+            />
 
             {/* Right: 3-Tier Rack Cross-Section & Nightly Move Log */}
             <div className="lg:col-span-5 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 flex flex-col">
@@ -2006,48 +2264,10 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   {/* Matte Charcoal S-Shape Route Canvas */}
                   <div className="bg-[#12151B]">
                     <svg
-                      viewBox={`0 0 ${svgW} ${svgH}`}
+                      viewBox={`0 0 ${SVG_W} ${SVG_H}`}
                       className="w-full h-auto block select-none"
                     >
-                      <rect x={0} y={0} width={svgW} height={svgH} fill="#12151B" />
-                      {/* Minimal aisle rack lines */}
-                      {Array.from({ length: 20 }, (_, i) => {
-                        const x = 5.0 * (i + 0.5);
-                        const isBlk = params.blocked_aisles.includes(i + 1);
-                        return (
-                          <g key={i}>
-                            <line
-                              x1={sx(x)}
-                              y1={sy(0)}
-                              x2={sx(x)}
-                              y2={sy(80)}
-                              stroke={isBlk ? "rgba(224,82,82,0.5)" : "rgba(255,255,255,0.08)"}
-                              strokeWidth={isBlk ? 1.8 : 1}
-                              strokeDasharray={isBlk ? "4 3" : undefined}
-                            />
-                            <text
-                              x={sx(x)}
-                              y={sy(80) - 8}
-                              textAnchor="middle"
-                              fill="#71717A"
-                              className="text-[7.5px] font-mono"
-                            >
-                              {i + 1}
-                            </text>
-                          </g>
-                        );
-                      })}
-                      {[0, 40, 80].map((cy) => (
-                        <line
-                          key={cy}
-                          x1={sx(2.5)}
-                          y1={sy(cy)}
-                          x2={sx(97.5)}
-                          y2={sy(cy)}
-                          stroke="rgba(255,255,255,0.12)"
-                          strokeWidth={1.2}
-                        />
-                      ))}
+                      <RaceFloorBackdrop blockedAisles={params.blocked_aisles} />
 
                       {/* Planned Full S-Shape Dashed Path */}
                       <polyline
@@ -2122,7 +2342,14 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
 
                       {/* Animated Picker Position */}
                       <g transform={`translate(${sx(picker.x)}, ${sy(picker.y)})`}>
-                        <circle r={9} fill={pane.isMorpho ? "rgba(45,212,191,0.22)" : "rgba(161,161,170,0.2)"} />
+                        <circle
+                          r={9}
+                          fill={
+                            pane.isMorpho
+                              ? "rgba(45,212,191,0.22)"
+                              : "rgba(161,161,170,0.2)"
+                          }
+                        />
                         <circle
                           r={5}
                           fill={pane.accentColor}
