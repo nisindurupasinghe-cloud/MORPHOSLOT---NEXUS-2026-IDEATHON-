@@ -214,16 +214,11 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
       {/* Header & Layer Controls */}
       <div className="px-4 py-3 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3 bg-white">
         <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-zinc-900">
-              ~8,000 m² Floor Digital Twin &amp; Physarum Conductance Field
-            </h3>
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-100 text-zinc-600 border border-zinc-200">
-              G = (V, E) · {nodes.length} nodes · {edges.length} edges
-            </span>
-          </div>
+          <h3 className="text-sm font-semibold text-zinc-900">
+            Warehouse Floor Map (~8,000 m²)
+          </h3>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Click any bay to inspect telemetry or click aisle headers (A01–A20) to simulate aisle blockage.
+            Click bays to inspect · click A01–A20 headers to block aisles
           </p>
         </div>
 
@@ -236,9 +231,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
           >
             {(
               [
-                { id: "cost", label: "Cost C_l" },
-                { id: "pressure", label: "Pressure p_i" },
-                { id: "load", label: "Sink w_l" },
+                { id: "cost", label: "Cost" },
+                { id: "pressure", label: "Pressure" },
+                { id: "load", label: "Load" },
               ] as const
             ).map((opt) => (
               <button
@@ -275,7 +270,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
               onClick={onOpenSimulator}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border border-teal-700/30 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70 transition-colors"
             >
-              Floor Simulator
+              2.5D Simulator
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           )}
@@ -771,6 +766,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
           <span className="inline-flex items-center gap-1.5">
             <span className="w-4 h-0.5 border-b-2 border-dashed border-white inline-block" />
             Selected Move
+          </span>
+          <span className="font-mono text-[10px] text-zinc-500">
+            {nodes.length}n · {edges.length}e
           </span>
         </div>
       </div>

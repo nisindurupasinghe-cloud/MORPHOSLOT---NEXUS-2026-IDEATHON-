@@ -44,6 +44,8 @@ interface SidecarTabProps {
   onNotify: (tone: ToastMessage["tone"], text: string) => void;
 }
 
+type WorkspaceTab = "moves" | "quarantine" | "families";
+
 const ALL_FAMILIES = Array.from(
   { length: 25 },
   (_, i) => `F${String(i + 1).padStart(2, "0")}`
@@ -71,7 +73,9 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   onNotify,
 }) => {
   const [inputMode, setInputMode] = useState<"synthetic" | "csv">("synthetic");
-  const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
+  const [paramsOpen, setParamsOpen] = useState<boolean>(false);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("moves");
+
   const [skuFile, setSkuFile] = useState<File | null>(uploadedFiles?.sku ?? null);
   const [slotFile, setSlotFile] = useState<File | null>(uploadedFiles?.slot ?? null);
   const [ordersFile, setOrdersFile] = useState<File | null>(
@@ -97,7 +101,6 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     JSON.stringify(defaultParams)
   );
 
-  // Sync pendingRejected from server move approvals whenever simData updates
   useEffect(() => {
     if (!simData) return;
     setPendingRejected(
@@ -106,7 +109,6 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     setQuarantineReasonFilter("ALL");
   }, [simData]);
 
-  // Sync promo UI when params change externally (e.g. Load in Live Sidecar or Reset)
   useEffect(() => {
     const entries = Object.entries(params.promo_family_multipliers ?? {});
     if (entries.length > 0) {
@@ -138,6 +140,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
 
   const nonDefaultCount = useMemo(() => {
     let count = 0;
+    if (params.move_cadence !== defaultParams.move_cadence) count++;
     if (params.num_skus !== defaultParams.num_skus) count++;
     if (params.target_night !== defaultParams.target_night) count++;
     if (params.seed !== defaultParams.seed) count++;
@@ -154,6 +157,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   }, [params, defaultParams]);
 
   const activePreset = useMemo(() => {
+    if (inputMode === "csv") return "csv";
     if (
       params.demand_multiplier === 1.0 &&
       params.blocked_aisles.length === 0 &&
@@ -183,11 +187,12 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
       return "noisy15";
     }
     return null;
-  }, [params]);
+  }, [params, inputMode]);
 
   const applyPreset = (
     preset: "normal" | "surge30" | "blocked10" | "noisy15"
   ) => {
+    setInputMode("synthetic");
     const base: LiveSimParams = {
       ...params,
       seed: 42,
@@ -327,80 +332,59 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     simData?.moves.filter((m) => m.action_type === "PAIRWISE_SWAP").length ?? 0;
   const singleCount =
     simData?.moves.filter((m) => m.action_type === "SINGLE_MOVE").length ?? 0;
+  const activePromoCount = Object.keys(params.promo_family_multipliers ?? {}).length;
 
   return (
-    <div className="space-y-4">
-      {/* Control Deck */}
+    <div className="space-y-6">
+      {/* Calm 1-Row Control Bar */}
       <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Input Mode Segmented Switch + Presets */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div
-              role="group"
-              aria-label="Data input mode"
-              className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-xs font-semibold"
+          {/* Scenario / Input Segmented Switch */}
+          <div
+            role="group"
+            aria-label="Scenario or data input"
+            className="inline-flex flex-wrap items-center rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-xs font-medium"
+          >
+            {(
+              [
+                { id: "normal", label: "Normal" },
+                { id: "surge30", label: "+30% Surge" },
+                { id: "blocked10", label: "Blocked A10" },
+                { id: "noisy15", label: "15% Bad Barcodes" },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => applyPreset(p.id)}
+                className={`px-2.5 py-1.5 rounded-[5px] transition-colors ${
+                  activePreset === p.id
+                    ? "bg-zinc-900 text-white font-semibold shadow-sm"
+                    : "text-zinc-600 hover:text-zinc-900"
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setInputMode("csv")}
+              className={`px-2.5 py-1.5 rounded-[5px] inline-flex items-center gap-1.5 transition-colors ${
+                inputMode === "csv"
+                  ? "bg-zinc-900 text-white font-semibold shadow-sm"
+                  : "text-zinc-600 hover:text-zinc-900"
+              }`}
             >
-              <button
-                type="button"
-                onClick={() => setInputMode("synthetic")}
-                className={`px-3 py-1.5 rounded-[5px] transition-colors ${
-                  inputMode === "synthetic"
-                    ? "bg-zinc-900 text-white shadow-sm"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                Calibrated Scenario
-              </button>
-              <button
-                type="button"
-                onClick={() => setInputMode("csv")}
-                className={`px-3 py-1.5 rounded-[5px] inline-flex items-center gap-1.5 transition-colors ${
-                  inputMode === "csv"
-                    ? "bg-zinc-900 text-white shadow-sm"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                <Upload className="w-3.5 h-3.5" />
-                Upload WMS CSVs
-              </button>
-            </div>
-
-            {inputMode === "synthetic" && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-zinc-400 mr-0.5 hidden sm:inline">
-                  Presets:
-                </span>
-                {(
-                  [
-                    { id: "normal", label: "Normal Peak" },
-                    { id: "surge30", label: "+30% Surge" },
-                    { id: "blocked10", label: "Blocked A10" },
-                    { id: "noisy15", label: "15% Bad Barcodes" },
-                  ] as const
-                ).map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => applyPreset(p.id)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
-                      activePreset === p.id
-                        ? "bg-zinc-900 text-white border-zinc-900"
-                        : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            )}
+              <Upload className="w-3.5 h-3.5" />
+              Upload CSV
+            </button>
           </div>
 
-          {/* Primary Operational Cluster */}
-          <div className="flex flex-wrap items-center gap-3 ml-auto">
-            {/* Budget M Quick Slider */}
+          {/* Budget + Parameters Drawer Toggle + Run CTA */}
+          <div className="flex flex-wrap items-center gap-2.5 ml-auto">
             <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1.5 text-xs">
               <span className="font-medium text-zinc-600 whitespace-nowrap">
-                Budget M
+                Move Budget
               </span>
               <input
                 type="range"
@@ -418,60 +402,30 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
               </span>
             </div>
 
-            {/* Cadence Segmented Pills */}
-            <div
-              role="group"
-              aria-label="Relocation cadence"
-              className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-semibold"
-            >
-              {(
-                [
-                  { id: "daily", label: "Daily" },
-                  { id: "twice_weekly", label: "2×/wk" },
-                  { id: "weekly", label: "Weekly" },
-                ] as const
-              ).map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => onParamsChange({ ...params, move_cadence: c.id })}
-                  className={`px-2 py-1 rounded-[5px] transition-colors ${
-                    params.move_cadence === c.id
-                      ? "bg-white text-zinc-900 shadow-sm"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Advanced Tuning Toggle */}
             <button
               type="button"
-              aria-expanded={advancedOpen}
-              onClick={() => setAdvancedOpen((o) => !o)}
+              aria-expanded={paramsOpen}
+              onClick={() => setParamsOpen((o) => !o)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
-                advancedOpen
+                paramsOpen
                   ? "bg-zinc-900 text-white border-zinc-900"
                   : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              Tuning
+              Parameters
               {nonDefaultCount > 0 && (
                 <span className="px-1.5 py-0.2 rounded bg-teal-700 text-white text-[10px] font-mono">
                   {nonDefaultCount}
                 </span>
               )}
-              {advancedOpen ? (
+              {paramsOpen ? (
                 <ChevronUp className="w-3.5 h-3.5" />
               ) : (
                 <ChevronDown className="w-3.5 h-3.5" />
               )}
             </button>
 
-            {/* Primary Execute CTA */}
             {inputMode === "synthetic" && (
               <button
                 type="button"
@@ -488,7 +442,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 ) : (
                   <Play className="w-3.5 h-3.5" />
                 )}
-                Run Nightly Cycle
+                Run Cycle
                 {hasPendingParamChanges && !loading && (
                   <span
                     title="Parameters modified since last run"
@@ -500,14 +454,14 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
           </div>
         </div>
 
-        {/* Collapsible Advanced Tuning Drawer */}
-        {advancedOpen && (
-          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-            {/* Group 1: Scenario & Demand */}
-            <div className="rounded-lg bg-slate-50/80 border border-slate-200/80 p-3 space-y-2.5">
+        {/* Collapsible Parameters Drawer */}
+        {paramsOpen && (
+          <div className="pt-3 border-t border-zinc-100 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+            {/* Group 1: Schedule, Scale & Promo */}
+            <div className="rounded-md bg-zinc-50/80 border border-zinc-200 p-3.5 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-800 uppercase tracking-wider text-[10px]">
-                  Scenario, Noise &amp; Promo Pre-Warm
+                <span className="font-semibold text-zinc-800 uppercase tracking-wider text-[10px]">
+                  Schedule, Demand &amp; Promo Pre-Warm
                 </span>
                 <button
                   type="button"
@@ -516,21 +470,47 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     setPromoFamily("F06");
                     setPromoMult(1.0);
                   }}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-900"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Reset Defaults
                 </button>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="flex flex-col gap-1">
+                  <span className="text-zinc-600 font-medium">Cadence</span>
+                  <div className="inline-flex rounded-md bg-white p-0.5 border border-zinc-300 text-[11px] font-semibold">
+                    {(
+                      [
+                        { id: "daily", label: "Daily" },
+                        { id: "twice_weekly", label: "2×/wk" },
+                        { id: "weekly", label: "Weekly" },
+                      ] as const
+                    ).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => onParamsChange({ ...params, move_cadence: c.id })}
+                        className={`flex-1 py-1 rounded-[4px] transition-colors ${
+                          params.move_cadence === c.id
+                            ? "bg-zinc-900 text-white"
+                            : "text-zinc-600 hover:text-zinc-900"
+                        }`}
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium">SKU Scale</span>
+                  <span className="text-zinc-600 font-medium">SKU Scale</span>
                   <select
                     value={params.num_skus}
                     onChange={(e) =>
                       onParamsChange({ ...params, num_skus: Number(e.target.value) })
                     }
-                    className="border border-slate-300 rounded-md px-2 py-1.5 bg-white font-medium"
+                    className="border border-zinc-300 rounded-md px-2 py-1.5 bg-white font-medium"
                   >
                     <option value={1000}>1,000 (Fast)</option>
                     <option value={4000}>4,000 (Full)</option>
@@ -538,7 +518,24 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
+                  <span className="text-zinc-600 font-medium">Random Seed</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={9999}
+                    value={params.seed}
+                    onChange={(e) =>
+                      onParamsChange({
+                        ...params,
+                        seed: Math.max(1, Number(e.target.value) || 1),
+                      })
+                    }
+                    className="border border-zinc-300 rounded-md px-2 py-1 bg-white font-mono tabular-nums"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-zinc-600 font-medium tabular-nums">
                     Target Night ({params.target_night}/{params.num_nights})
                   </span>
                   <input
@@ -557,24 +554,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium">Random Seed</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={9999}
-                    value={params.seed}
-                    onChange={(e) =>
-                      onParamsChange({
-                        ...params,
-                        seed: Math.max(1, Number(e.target.value) || 1),
-                      })
-                    }
-                    className="border border-slate-300 rounded-md px-2 py-1 bg-white font-mono tabular-nums"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
+                  <span className="text-zinc-600 font-medium tabular-nums">
                     Demand Surge ({params.demand_multiplier.toFixed(2)}×)
                   </span>
                   <input
@@ -589,12 +569,12 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                         demand_multiplier: Number(e.target.value),
                       })
                     }
-                    className="morpho-slider mt-1"
+                    className="morpho-slider mt-1.5"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
+                  <span className="text-zinc-600 font-medium tabular-nums">
                     Bad Barcodes ({Math.round(params.missing_id_rate * 100)}%)
                   </span>
                   <input
@@ -609,25 +589,25 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                         missing_id_rate: Number(e.target.value),
                       })
                     }
-                    className="morpho-slider mt-1"
+                    className="morpho-slider mt-1.5"
                   />
                 </label>
 
-                <div className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
-                    Promo {promoFamily} (β={promoMult.toFixed(1)}×)
+                <div className="flex flex-col gap-1 col-span-2 sm:col-span-3">
+                  <span className="text-zinc-600 font-medium tabular-nums">
+                    Promo Family Forecast Boost ({promoFamily} · β={promoMult.toFixed(1)}×)
                   </span>
-                  <div className="flex gap-1.5">
+                  <div className="flex gap-2">
                     <select
                       aria-label="Promo family"
                       value={promoFamily}
                       onChange={(e) => handlePromoFamilyChange(e.target.value)}
-                      className="border border-slate-300 rounded-md px-1.5 py-1 bg-white font-mono flex-1 min-w-0"
+                      className="border border-zinc-300 rounded-md px-2 py-1 bg-white font-mono flex-1 min-w-0"
                     >
                       {ALL_FAMILIES.map((f) => (
                         <option key={f} value={f}>
                           {f}
-                          {topFamilySet.has(f) ? " ★" : ""}
+                          {topFamilySet.has(f) ? " (Top)" : ""}
                         </option>
                       ))}
                     </select>
@@ -641,7 +621,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       onChange={(e) =>
                         handlePromoMultChange(Number(e.target.value))
                       }
-                      className="border border-slate-300 rounded-md px-1.5 py-1 bg-white w-14 font-mono tabular-nums"
+                      className="border border-zinc-300 rounded-md px-2 py-1 bg-white w-20 font-mono tabular-nums"
                     />
                   </div>
                 </div>
@@ -649,13 +629,13 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             </div>
 
             {/* Group 2: Physarum & Hysteresis */}
-            <div className="rounded-lg bg-slate-50/80 border border-slate-200/80 p-3 space-y-2.5">
-              <div className="font-semibold text-slate-800 uppercase tracking-wider text-[10px]">
+            <div className="rounded-md bg-zinc-50/80 border border-zinc-200 p-3.5 space-y-3">
+              <div className="font-semibold text-zinc-800 uppercase tracking-wider text-[10px]">
                 Physarum Conductance &amp; Horizon Hysteresis
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
+                  <span className="text-zinc-600 font-medium tabular-nums">
                     Horizon H ({params.horizon_nights}d)
                   </span>
                   <input
@@ -674,7 +654,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
+                  <span className="text-zinc-600 font-medium tabular-nums">
                     Forgetting μ ({params.mu.toFixed(2)})
                   </span>
                   <input
@@ -691,8 +671,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
-                    Flux Sensitivity γ ({params.gamma.toFixed(2)})
+                  <span className="text-zinc-600 font-medium tabular-nums">
+                    Sensitivity γ ({params.gamma.toFixed(2)})
                   </span>
                   <input
                     type="range"
@@ -708,8 +688,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
-                    Traffic Penalty κ ({params.kappa.toFixed(2)})
+                  <span className="text-zinc-600 font-medium tabular-nums">
+                    Traffic κ ({params.kappa.toFixed(2)})
                   </span>
                   <input
                     type="range"
@@ -725,7 +705,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
+                  <span className="text-zinc-600 font-medium tabular-nums">
                     Move Cost λ ({params.move_cost_lambda.toFixed(1)})
                   </span>
                   <input
@@ -745,7 +725,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-slate-600 font-medium tabular-nums">
+                  <span className="text-zinc-600 font-medium tabular-nums">
                     Hysteresis ε ({params.hysteresis_epsilon.toFixed(1)})
                   </span>
                   <input
@@ -770,10 +750,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
 
         {/* CSV Upload Mode Panel */}
         {inputMode === "csv" && (
-          <div className="pt-3 border-t border-slate-100 space-y-3">
+          <div className="pt-3 border-t border-zinc-100 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="text-slate-600">
-                Upload legacy WMS CSV exports (current Budget M, Cadence &amp; Tuning apply) or download sample tables:
+              <span className="text-zinc-600">
+                Upload legacy WMS CSV exports (current Budget M &amp; Parameters apply) or download sample tables:
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {(["sku_master", "slot_master", "order_lines"] as const).map(
@@ -781,7 +761,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     <a
                       key={t}
                       href={`/api/sample-csv/${t}?seed=42&num_skus=800`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[11px] font-medium transition-colors"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-mono text-[11px] font-medium transition-colors"
                     >
                       <Download className="w-3 h-3" />
                       {t}.csv
@@ -838,7 +818,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       <FileCheck2 className="w-4 h-4 text-teal-700 shrink-0" />
                     )}
                   </div>
-                  <div className="text-[11px] text-slate-500 truncate">
+                  <div className="text-[11px] text-zinc-500 truncate">
                     {slot.file
                       ? `${slot.file.name} (${formatBytes(slot.file.size)})`
                       : "Click or drop .csv here"}
@@ -876,7 +856,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   ) : (
                     <Upload className="w-4 h-4" />
                   )}
-                  {loading ? "Running Solver…" : "Ingest & Optimize CSVs"}
+                  {loading ? "Running Solver…" : "Ingest & Optimize"}
                 </button>
               </div>
             </div>
@@ -884,8 +864,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
         )}
 
         {error && (
-          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+          <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs text-red-800 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-red-700" />
             <span>{error}</span>
           </div>
         )}
@@ -893,14 +873,14 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
 
       {/* Master Warnings Banner */}
       {showWarnings && simData && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex items-start justify-between gap-3">
+        <div className="rounded-lg border border-zinc-200 border-l-4 border-l-amber-700 bg-white px-4 py-3 text-xs text-zinc-800 flex items-start justify-between gap-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
           <div className="flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <div>
               <div className="font-semibold mb-0.5">
                 WMS Master Data Normalization Warnings ({simData.master_warnings.length})
               </div>
-              <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
+              <ul className="list-disc pl-4 space-y-0.5 text-zinc-600">
                 {simData.master_warnings.map((w, i) => (
                   <li key={i}>{w}</li>
                 ))}
@@ -911,7 +891,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             type="button"
             aria-label="Dismiss warnings"
             onClick={() => setDismissedWarningsKey(warningsKey)}
-            className="text-amber-700 hover:text-amber-950 p-0.5"
+            className="text-zinc-500 hover:text-zinc-900 p-0.5"
           >
             <X className="w-4 h-4" />
           </button>
@@ -920,46 +900,42 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
 
       {/* Initial Loading Skeleton */}
       {!simData && loading && (
-        <div className="space-y-4 animate-pulse">
-          <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-            {Array.from({ length: 6 }).map((_, idx) => (
+        <div className="space-y-5 animate-pulse">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, idx) => (
               <div
                 key={idx}
-                className="h-24 rounded-xl bg-white border border-slate-200 p-3.5 space-y-2"
+                className="h-24 rounded-lg bg-white border border-zinc-200 p-4 space-y-2"
               >
-                <div className="h-3 w-24 bg-slate-200 rounded" />
-                <div className="h-6 w-20 bg-slate-200 rounded" />
-                <div className="h-2.5 w-28 bg-slate-100 rounded" />
+                <div className="h-3 w-24 bg-zinc-200 rounded" />
+                <div className="h-6 w-20 bg-zinc-200 rounded" />
+                <div className="h-2.5 w-28 bg-zinc-100 rounded" />
               </div>
             ))}
           </div>
-          <div className="h-[460px] rounded-xl bg-slate-900/90 border border-slate-800" />
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 h-64 rounded-xl bg-white border border-slate-200" />
-            <div className="h-64 rounded-xl bg-white border border-slate-200" />
-          </div>
+          <div className="h-[460px] rounded-lg bg-[#12151B] border border-zinc-800" />
         </div>
       )}
 
-      {/* Telemetry & Map */}
+      {/* Main Telemetry & Interactive Map */}
       {simData && (
         <>
-          {/* 6-Card Executive KPI Ribbon */}
+          {/* 4 Clean Headline KPI Cards */}
           <section
             aria-label="Key performance indicators"
-            className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 tabular-nums"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums"
           >
-            {/* KPI 1: Pick Walk */}
-            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-zinc-500">
-                Mean S-Shape Walk / Order
+            {/* 1. Mean Pick Distance */}
+            <div className="bg-white rounded-lg border border-zinc-200 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="text-xs font-medium text-zinc-500">
+                Mean Pick Walk / Order
               </div>
-              <div className="flex items-baseline justify-between gap-2 mt-1">
-                <span className="text-xl font-bold text-zinc-900">
+              <div className="flex items-baseline justify-between gap-2 mt-1.5">
+                <span className="text-2xl font-bold text-zinc-900">
                   {simData.kpis_after.mean_pick_distance_m.toFixed(1)} m
                 </span>
                 <span
-                  className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded ${
+                  className={`text-xs font-mono font-semibold px-2 py-0.5 rounded ${
                     simData.kpis_after.distance_reduction_vs_before_pct >= 0
                       ? "bg-teal-50 text-teal-800"
                       : "bg-red-50 text-red-800"
@@ -972,18 +948,19 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       )}%`}
                 </span>
               </div>
-              <div className="text-[11px] text-zinc-500 mt-1">
-                COI: {simData.baseline_coi.mean_pick_distance_m.toFixed(1)} m (
-                {simData.kpis_after.distance_reduction_vs_coi_pct >= 0
-                  ? `-${simData.kpis_after.distance_reduction_vs_coi_pct}%`
-                  : `+${Math.abs(simData.kpis_after.distance_reduction_vs_coi_pct)}%`}
-                )
+              <div className="text-[11px] text-zinc-500 mt-1.5">
+                vs COI ({simData.baseline_coi.mean_pick_distance_m.toFixed(1)} m):{" "}
+                <strong className="font-mono text-zinc-800">
+                  {simData.kpis_after.distance_reduction_vs_coi_pct >= 0
+                    ? `-${simData.kpis_after.distance_reduction_vs_coi_pct}%`
+                    : `+${Math.abs(simData.kpis_after.distance_reduction_vs_coi_pct)}%`}
+                </strong>
               </div>
             </div>
 
-            {/* KPI 2: Move Budget */}
-            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
-              <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
+            {/* 2. Relocation Budget */}
+            <div className="bg-white rounded-lg border border-zinc-200 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
                 <span>Nightly Move Budget</span>
                 <span
                   className={`font-semibold px-1.5 py-0.2 rounded text-[10px] ${
@@ -992,16 +969,16 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       : "bg-red-50 text-red-800"
                   }`}
                 >
-                  {simData.kpis_after.budget_compliance ? "Compliant" : "Over"}
+                  {simData.kpis_after.budget_compliance ? "Compliant" : "Over Cap"}
                 </span>
               </div>
-              <div className="text-xl font-bold text-zinc-900 mt-1">
+              <div className="text-2xl font-bold text-zinc-900 mt-1.5">
                 {simData.kpis_after.moves_used}{" "}
                 <span className="text-sm font-medium text-zinc-400">
                   / {simData.kpis_after.move_budget}
                 </span>
               </div>
-              <div className="mt-1.5 space-y-1">
+              <div className="mt-2 space-y-1">
                 <div className="w-full h-1.5 bg-zinc-100 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-teal-700 rounded-full transition-all"
@@ -1016,20 +993,18 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   />
                 </div>
                 <div className="text-[11px] text-zinc-500">
-                  {swapCount} swaps · {singleCount} single
-                  {simData.kpis_after.last_rebalance_night !== undefined &&
-                    ` · N${simData.kpis_after.last_rebalance_night}`}
+                  {swapCount} swaps · {singleCount} single moves
                 </div>
               </div>
             </div>
 
-            {/* KPI 3: Perishable Golden Share */}
-            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-zinc-500">
-                Perishable Golden Share
+            {/* 3. Perishable Golden-Zone */}
+            <div className="bg-white rounded-lg border border-zinc-200 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="text-xs font-medium text-zinc-500">
+                Perishable Front-Zone Share
               </div>
-              <div className="flex items-baseline justify-between gap-2 mt-1">
-                <span className="text-xl font-bold text-zinc-900">
+              <div className="flex items-baseline justify-between gap-2 mt-1.5">
+                <span className="text-2xl font-bold text-zinc-900">
                   {simData.kpis_after.perishable_golden_share_pct.toFixed(1)}%
                 </span>
                 {(() => {
@@ -1038,7 +1013,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     simData.kpis_before.perishable_golden_share_pct;
                   return (
                     <span
-                      className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded ${
+                      className={`text-xs font-mono font-semibold px-2 py-0.5 rounded ${
                         diff >= 0
                           ? "bg-teal-50 text-teal-800"
                           : "bg-amber-50 text-amber-800"
@@ -1050,185 +1025,146 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   );
                 })()}
               </div>
-              <div className="text-[11px] text-zinc-500 mt-1">
-                Before: {simData.kpis_before.perishable_golden_share_pct.toFixed(1)}%
+              <div className="text-[11px] text-zinc-500 mt-1.5">
+                Before slotting: {simData.kpis_before.perishable_golden_share_pct.toFixed(1)}%
               </div>
             </div>
 
-            {/* KPI 4: Aisle Traffic Gini */}
-            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-zinc-500">
-                Aisle Traffic Gini
-              </div>
-              <div className="text-xl font-bold text-zinc-900 mt-1 font-mono">
-                {simData.kpis_after.aisle_traffic_gini.toFixed(3)}
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-1">
-                Before: {simData.kpis_before.aisle_traffic_gini.toFixed(3)} · COI:{" "}
-                {simData.baseline_coi.aisle_traffic_gini.toFixed(3)}
-              </div>
-            </div>
-
-            {/* KPI 5: Zone Locks & Kirchhoff Conservation */}
-            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-zinc-500">
-                Zone Locks (Z<sub>s</sub>) &amp; Physics
+            {/* 4. Zone Safety & Data Hygiene */}
+            <div className="bg-white rounded-lg border border-zinc-200 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
+              <div className="text-xs font-medium text-zinc-500">
+                Zone Safety &amp; Data Hygiene
               </div>
               <div
-                className={`text-xl font-bold mt-1 inline-flex items-center gap-1.5 ${
+                className={`text-2xl font-bold mt-1.5 inline-flex items-center gap-1.5 ${
                   simData.kpis_after.zone_violations === 0
                     ? "text-teal-800"
                     : "text-red-700"
                 }`}
               >
                 <CheckCircle2 className="w-5 h-5 shrink-0" />
-                {simData.kpis_after.zone_violations} viol.
+                {simData.kpis_after.zone_violations} violations
               </div>
-              <div className="text-[11px] text-zinc-500 mt-1 font-mono">
-                Err {simData.kpis_after.flow_conservation_error.toExponential(1)} · ρ{" "}
-                {simData.kpis_after.spearman_cl_vs_static.toFixed(3)}
-              </div>
-            </div>
-
-            {/* KPI 6: Barcode Quarantine */}
-            <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
-              <div className="text-[11px] font-medium text-zinc-500">
-                Barcode Quarantine
-              </div>
-              <div
-                className={`text-xl font-bold mt-1 ${
-                  simData.ingestion_summary.quarantined_rows > 0
-                    ? "text-amber-800"
-                    : "text-teal-800"
-                }`}
-              >
-                {simData.ingestion_summary.quarantined_rows} rows
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-1">
-                {(simData.ingestion_summary.unresolved_rate * 100).toFixed(1)}% held for review
+              <div className="text-[11px] text-zinc-500 mt-1.5">
+                {simData.ingestion_summary.quarantined_rows} bad barcodes held (
+                {(simData.ingestion_summary.unresolved_rate * 100).toFixed(1)}%)
               </div>
             </div>
           </section>
 
-          {/* 2D Interactive Warehouse Digital Twin */}
-          <WarehouseMap
-            nodes={simData.graph_nodes}
-            edges={simData.graph_edges}
-            moves={simData.moves}
-            selectedMove={selectedMove}
-            blockedAisles={params.blocked_aisles}
-            loading={loading}
-            onToggleBlockedAisle={onToggleBlockedAisle}
-            onOpenSimulator={onOpenSimulator}
-          />
+          {/* 2D Interactive Warehouse Floor Map + Compact Diagnostics Strip */}
+          <div className="space-y-2">
+            <WarehouseMap
+              nodes={simData.graph_nodes}
+              edges={simData.graph_edges}
+              moves={simData.moves}
+              selectedMove={selectedMove}
+              blockedAisles={params.blocked_aisles}
+              loading={loading}
+              onToggleBlockedAisle={onToggleBlockedAisle}
+              onOpenSimulator={onOpenSimulator}
+            />
+            <div className="bg-white rounded-lg border border-zinc-200 px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-[11px] text-zinc-500 tabular-nums">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <span>
+                  Aisle Traffic Gini:{" "}
+                  <strong className="font-mono text-zinc-900">
+                    {simData.kpis_after.aisle_traffic_gini.toFixed(3)}
+                  </strong>{" "}
+                  (COI {simData.baseline_coi.aisle_traffic_gini.toFixed(3)})
+                </span>
+                <span>
+                  Kirchhoff Flow Error:{" "}
+                  <strong className="font-mono text-zinc-900">
+                    {simData.kpis_after.flow_conservation_error.toExponential(1)}
+                  </strong>
+                </span>
+                <span>
+                  Spearman ρ:{" "}
+                  <strong className="font-mono text-zinc-900">
+                    {simData.kpis_after.spearman_cl_vs_static.toFixed(3)}
+                  </strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-4 font-mono">
+                <span>Night {simData.target_night}</span>
+                <span>
+                  Solver{" "}
+                  {(
+                    simData.kpis_after.physarum_runtime_ms +
+                    simData.kpis_after.allocator_runtime_ms
+                  ).toFixed(1)}{" "}
+                  ms
+                </span>
+              </div>
+            </div>
+          </div>
 
-          {/* Top Effective Demand Families Strip (uses simData.top_families) */}
-          {simData.top_families.length > 0 && (
-            <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-zinc-900">
-                    Top Effective Demand Families (Night {simData.target_night})
-                  </h3>
-                  <p className="text-xs text-zinc-500">
-                    Drives family sink loads w<sub>l</sub>(t) in the Physarum graph. Click Pre-warm to toggle β = 2.0× forecast boost.
-                  </p>
-                </div>
-                {Object.keys(params.promo_family_multipliers ?? {}).length > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-800">
-                    <Flame className="w-3.5 h-3.5 text-amber-700" />
-                    Active Promo:{" "}
-                    {Object.entries(params.promo_family_multipliers)
-                      .map(([k, v]) => `${k} (${v}×)`)
-                      .join(", ")}
-                  </span>
-                )}
+          {/* Single Tabbed Action Workspace */}
+          <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
+            {/* Workspace Sub-Tabs */}
+            <div className="px-4 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3 bg-zinc-50/50">
+              <div role="tablist" className="flex items-center gap-1 overflow-x-auto">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceTab === "moves"}
+                  onClick={() => setWorkspaceTab("moves")}
+                  className={`px-3 py-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
+                    workspaceTab === "moves"
+                      ? "border-teal-700 text-zinc-900"
+                      : "border-transparent text-zinc-500 hover:text-zinc-900"
+                  }`}
+                >
+                  Relocation Checklist ({simData.moves.length})
+                  {hasPendingOverrideChanges && (
+                    <span className="ml-1.5 px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px]">
+                      Modified
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceTab === "quarantine"}
+                  onClick={() => setWorkspaceTab("quarantine")}
+                  className={`px-3 py-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors inline-flex items-center gap-1.5 ${
+                    workspaceTab === "quarantine"
+                      ? "border-teal-700 text-zinc-900"
+                      : "border-transparent text-zinc-500 hover:text-zinc-900"
+                  }`}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-700" />
+                  Quarantine Queue ({simData.ingestion_summary.quarantined_rows})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceTab === "families"}
+                  onClick={() => setWorkspaceTab("families")}
+                  className={`px-3 py-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors inline-flex items-center gap-1.5 ${
+                    workspaceTab === "families"
+                      ? "border-teal-700 text-zinc-900"
+                      : "border-transparent text-zinc-500 hover:text-zinc-900"
+                  }`}
+                >
+                  Demand Families &amp; Promo Boost
+                  {activePromoCount > 0 && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px]">
+                      <Flame className="w-3 h-3" />
+                      {activePromoCount}
+                    </span>
+                  )}
+                </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5 tabular-nums">
-                {(() => {
-                  const topSlice = simData.top_families.slice(0, 10);
-                  const maxPicks = Math.max(
-                    ...topSlice.map((f) => f.effective_picks),
-                    1
-                  );
-                  return topSlice.map((fam) => {
-                    const isBoosted =
-                      (params.promo_family_multipliers?.[fam.family_id] ?? 1.0) >
-                      1.0;
-                    const pct = Math.max(
-                      8,
-                      Math.round((fam.effective_picks / maxPicks) * 100)
-                    );
-                    return (
-                      <div
-                        key={fam.family_id}
-                        className={`rounded-md border p-2.5 text-xs transition-colors ${
-                          isBoosted
-                            ? "bg-amber-50/50 border-amber-300"
-                            : "bg-zinc-50/70 border-zinc-200"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 mb-1.5">
-                          <span className="font-mono font-bold text-zinc-900">
-                            {fam.family_id}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={loading}
-                            onClick={() => triggerQuickPromo(fam.family_id)}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
-                              isBoosted
-                                ? "bg-amber-700 text-white border-amber-800"
-                                : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400"
-                            }`}
-                          >
-                            {isBoosted ? "β=2× On" : "2× Boost"}
-                          </button>
-                        </div>
-                        <div className="w-full h-1.5 bg-zinc-200 rounded-full overflow-hidden mb-1">
-                          <div
-                            className={`h-full rounded-full ${
-                              isBoosted ? "bg-amber-700" : "bg-teal-700"
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <div className="text-[11px] text-zinc-500 font-mono">
-                          {fam.effective_picks.toFixed(1)} eff. picks
-                        </div>
-                      </div>
-                    );
-                  });
-                })()}
-              </div>
-            </section>
-          )}
-
-          {/* Bottom Split: Supervisor Relocation Checklist + Barcode Quarantine */}
-          <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {/* slotting_moves.csv */}
-            <div className="lg:col-span-2 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 flex flex-col">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-zinc-900">
-                    Aisle-Ordered Relocation Checklist (slotting_moves.csv)
-                  </h3>
-                  <p className="text-xs text-zinc-500 tabular-nums">
-                    Click any row to trace vector on floor map · Solver:{" "}
-                    {(
-                      simData.kpis_after.physarum_runtime_ms +
-                      simData.kpis_after.allocator_runtime_ms
-                    ).toFixed(1)}{" "}
-                    ms
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
+              {workspaceTab === "moves" && (
+                <div className="flex flex-wrap items-center gap-2 py-2">
                   {hasPendingOverrideChanges && (
                     <button
                       type="button"
                       onClick={() => setPendingRejected(new Set(serverRejectedSet))}
-                      className="px-2.5 py-1.5 rounded-md text-xs font-medium text-zinc-600 hover:bg-zinc-100 border border-zinc-200"
+                      className="px-2.5 py-1 rounded-md text-xs font-medium text-zinc-600 hover:bg-zinc-100 border border-zinc-200 bg-white"
                     >
                       Reset
                     </button>
@@ -1239,9 +1175,9 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     onClick={() =>
                       void onApplyOverrides(Array.from(pendingRejected))
                     }
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
                       hasPendingOverrideChanges
-                        ? "bg-zinc-900 text-white hover:bg-zinc-800 shadow-sm"
+                        ? "bg-zinc-900 text-white hover:bg-zinc-800"
                         : "bg-zinc-100 text-zinc-400 cursor-not-allowed"
                     }`}
                   >
@@ -1250,234 +1186,318 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   <button
                     type="button"
                     onClick={downloadMovesCsv}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-zinc-50 text-teal-800 border border-zinc-200 hover:bg-zinc-100"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-white text-teal-800 border border-zinc-200 hover:bg-zinc-50"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Export CSV
                   </button>
                 </div>
-              </div>
+              )}
+            </div>
 
-              {/* Filter & Search Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                <div className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium">
-                  {(
-                    [
-                      { id: "all", label: `All (${simData.moves.length})` },
-                      { id: "swap", label: `Swaps (${swapCount})` },
-                      { id: "single", label: `Single (${singleCount})` },
-                      {
-                        id: "rejected",
-                        label: `Rejected (${pendingRejected.size})`,
-                      },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setMoveFilter(f.id)}
-                      className={`px-2 py-1 rounded-[5px] transition-colors ${
-                        moveFilter === f.id
-                          ? "bg-white text-zinc-900 shadow-sm font-semibold"
-                          : "text-zinc-600 hover:text-zinc-900"
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+            {/* Tab 1: Relocation Checklist */}
+            {workspaceTab === "moves" && (
+              <div className="p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium">
+                    {(
+                      [
+                        { id: "all", label: `All (${simData.moves.length})` },
+                        { id: "swap", label: `Swaps (${swapCount})` },
+                        { id: "single", label: `Single (${singleCount})` },
+                        {
+                          id: "rejected",
+                          label: `Rejected (${pendingRejected.size})`,
+                        },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setMoveFilter(f.id)}
+                        className={`px-2 py-1 rounded-[5px] transition-colors ${
+                          moveFilter === f.id
+                            ? "bg-white text-zinc-900 shadow-sm font-semibold"
+                            : "text-zinc-600 hover:text-zinc-900"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span className="hidden md:inline text-[11px] text-zinc-500">
+                      Click any row to trace move on the floor map
+                    </span>
+                    <div className="relative w-full sm:w-52">
+                      <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={moveQuery}
+                        onChange={(e) => setMoveQuery(e.target.value)}
+                        placeholder="Filter SKU or slot…"
+                        className="w-full pl-8 pr-2.5 py-1 rounded-md border border-zinc-200 text-xs bg-zinc-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                <div className="relative w-full sm:w-52">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={moveQuery}
-                    onChange={(e) => setMoveQuery(e.target.value)}
-                    placeholder="Filter SKU or slot…"
-                    className="w-full pl-8 pr-2.5 py-1 rounded-md border border-zinc-200 text-xs bg-zinc-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-                  />
-                </div>
-              </div>
-
-              <div className="overflow-x-auto max-h-72 overflow-y-auto border border-zinc-200 rounded-md telemetry-scroll">
-                <table className="w-full text-xs text-left tabular-nums">
-                  <thead className="bg-zinc-50 text-zinc-600 sticky top-0 border-b border-zinc-200">
-                    <tr>
-                      <th className="py-2 px-2.5">Approve</th>
-                      <th className="py-2 px-2">Aisle</th>
-                      <th className="py-2 px-2">Type</th>
-                      <th className="py-2 px-2">SKU</th>
-                      <th className="py-2 px-2">From → To</th>
-                      <th className="py-2 px-2">Partner</th>
-                      <th className="py-2 px-2 text-right">Net H-Gain</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100">
-                    {filteredMoves.map((m) => {
-                      const isRejected = pendingRejected.has(m.move_seq);
-                      const isSelected = selectedMove?.move_seq === m.move_seq;
-                      return (
-                        <tr
-                          key={m.move_seq}
-                          onClick={() =>
-                            setSelectedMove(isSelected ? null : m)
-                          }
-                          className={`cursor-pointer transition-colors ${
-                            isSelected
-                              ? "bg-teal-50/70"
-                              : isRejected
-                              ? "bg-zinc-50/70 opacity-55"
-                              : "hover:bg-zinc-50"
-                          }`}
-                        >
-                          <td
-                            className="py-1.5 px-2.5"
-                            onClick={(e) => e.stopPropagation()}
+                <div className="overflow-x-auto max-h-72 overflow-y-auto border border-zinc-200 rounded-md telemetry-scroll">
+                  <table className="w-full text-xs text-left tabular-nums">
+                    <thead className="bg-zinc-50 text-zinc-600 sticky top-0 border-b border-zinc-200">
+                      <tr>
+                        <th className="py-2 px-2.5">Approve</th>
+                        <th className="py-2 px-2">Aisle</th>
+                        <th className="py-2 px-2">Type</th>
+                        <th className="py-2 px-2">SKU</th>
+                        <th className="py-2 px-2">From → To</th>
+                        <th className="py-2 px-2">Partner</th>
+                        <th className="py-2 px-2 text-right">Net H-Gain</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {filteredMoves.map((m) => {
+                        const isRejected = pendingRejected.has(m.move_seq);
+                        const isSelected = selectedMove?.move_seq === m.move_seq;
+                        return (
+                          <tr
+                            key={m.move_seq}
+                            onClick={() =>
+                              setSelectedMove(isSelected ? null : m)
+                            }
+                            className={`cursor-pointer transition-colors ${
+                              isSelected
+                                ? "bg-teal-50/70"
+                                : isRejected
+                                ? "bg-zinc-50/70 opacity-55"
+                                : "hover:bg-zinc-50"
+                            }`}
                           >
-                            <input
-                              type="checkbox"
-                              aria-label={`Approve move ${m.move_seq} for ${m.sku_id}`}
-                              checked={!isRejected}
-                              onChange={() => handleToggleMoveReject(m.move_seq)}
-                              className="accent-teal-700 w-3.5 h-3.5 cursor-pointer"
-                            />
-                          </td>
-                          <td className="py-1.5 px-2 font-mono font-semibold text-zinc-700">
-                            A{String(m.aisle_order).padStart(2, "0")}
-                          </td>
-                          <td className="py-1.5 px-2">
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
-                                m.action_type === "PAIRWISE_SWAP"
-                                  ? "bg-zinc-100 text-zinc-800 border-zinc-200"
-                                  : "bg-teal-50 text-teal-800 border-teal-200"
-                              }`}
+                            <td
+                              className="py-1.5 px-2.5"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              {m.action_type === "PAIRWISE_SWAP"
-                                ? "SWAP (2)"
-                                : "MOVE (1)"}
-                            </span>
-                          </td>
-                          <td className="py-1.5 px-2 font-mono font-semibold text-zinc-900">
-                            {m.sku_id}
-                          </td>
-                          <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-700">
-                            {m.from_slot_id} → {m.to_slot_id}
-                          </td>
-                          <td className="py-1.5 px-2 font-mono text-zinc-600">
-                            {m.swap_partner_sku_id ?? "—"}
-                          </td>
-                          <td className="py-1.5 px-2 text-right font-mono text-teal-800 font-semibold">
-                            +{m.projected_horizon_saving.toFixed(2)}
+                              <input
+                                type="checkbox"
+                                aria-label={`Approve move ${m.move_seq} for ${m.sku_id}`}
+                                checked={!isRejected}
+                                onChange={() => handleToggleMoveReject(m.move_seq)}
+                                className="accent-teal-700 w-3.5 h-3.5 cursor-pointer"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 font-mono font-semibold text-zinc-700">
+                              A{String(m.aisle_order).padStart(2, "0")}
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  m.action_type === "PAIRWISE_SWAP"
+                                    ? "bg-zinc-100 text-zinc-800 border-zinc-200"
+                                    : "bg-teal-50 text-teal-800 border-teal-200"
+                                }`}
+                              >
+                                {m.action_type === "PAIRWISE_SWAP"
+                                  ? "SWAP (2)"
+                                  : "MOVE (1)"}
+                              </span>
+                            </td>
+                            <td className="py-1.5 px-2 font-mono font-semibold text-zinc-900">
+                              {m.sku_id}
+                            </td>
+                            <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-700">
+                              {m.from_slot_id} → {m.to_slot_id}
+                            </td>
+                            <td className="py-1.5 px-2 font-mono text-zinc-600">
+                              {m.swap_partner_sku_id ?? "—"}
+                            </td>
+                            <td className="py-1.5 px-2 text-right font-mono text-teal-800 font-semibold">
+                              +{m.projected_horizon_saving.toFixed(2)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredMoves.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="py-8 text-center text-zinc-500">
+                            {simData.moves.length === 0
+                              ? "No moves exceeded hysteresis threshold (λ + ε)."
+                              : "No moves match current filter."}
                           </td>
                         </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Tab 2: Barcode Quarantine Queue */}
+            {workspaceTab === "quarantine" && (
+              <div className="p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-600 tabular-nums">
+                    Deterministic join:{" "}
+                    <strong className="text-zinc-900">
+                      {simData.ingestion_summary.valid_order_lines.toLocaleString()}
+                    </strong>{" "}
+                    valid /{" "}
+                    {simData.ingestion_summary.total_order_lines.toLocaleString()}{" "}
+                    order lines (unresolved rows are never guessed).
+                  </span>
+
+                  {quarantineReasons.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setQuarantineReasonFilter("ALL")}
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                          quarantineReasonFilter === "ALL"
+                            ? "bg-zinc-900 text-white border-zinc-900"
+                            : "bg-zinc-50 text-zinc-600 border-zinc-200"
+                        }`}
+                      >
+                        Sample ({simData.ingestion_summary.quarantine_sample.length})
+                      </button>
+                      {quarantineReasons.map(([reason, count]) => (
+                        <button
+                          key={reason}
+                          type="button"
+                          onClick={() => setQuarantineReasonFilter(reason)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                            quarantineReasonFilter === reason
+                              ? "bg-amber-700 text-white border-amber-800"
+                              : "bg-zinc-50 text-zinc-700 border-zinc-200"
+                          }`}
+                        >
+                          {reason} ({count})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="overflow-y-auto max-h-72 border border-zinc-200 rounded-md telemetry-scroll">
+                  <table className="w-full text-xs text-left tabular-nums">
+                    <thead className="bg-zinc-50 text-zinc-600 sticky top-0 border-b border-zinc-200">
+                      <tr>
+                        <th className="py-2 px-3">Order</th>
+                        <th className="py-2 px-3">Night / Shift</th>
+                        <th className="py-2 px-3">Raw SKU / Slot</th>
+                        <th className="py-2 px-3">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {filteredQuarantine.slice(0, 30).map((q) => (
+                        <tr key={q.row_index} className="hover:bg-zinc-50">
+                          <td className="py-1.5 px-3 font-mono text-zinc-800">
+                            {q.order_id}
+                          </td>
+                          <td className="py-1.5 px-3 font-mono text-zinc-500">
+                            N{q.night_day} · S{q.shift_id}
+                          </td>
+                          <td className="py-1.5 px-3 font-mono text-zinc-600">
+                            {q.raw_sku_id || "<empty>"} /{" "}
+                            {q.raw_slot_id || "<empty>"}
+                          </td>
+                          <td className="py-1.5 px-3">
+                            <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-800 font-mono text-[10px] font-medium">
+                              {q.reason}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                      {filteredQuarantine.length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="py-8 text-center text-zinc-500">
+                            Zero unresolved rows in this batch.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Tab 3: Demand Families & Promo Pre-Warm */}
+            {workspaceTab === "families" && (
+              <div className="p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-600">
+                    Top demand families driving sink loads w<sub>l</sub>(t) on Night{" "}
+                    {simData.target_night}. Click <strong>2× Boost</strong> to pre-warm a scheduled promo.
+                  </span>
+                  {activePromoCount > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-800">
+                      <Flame className="w-3.5 h-3.5 text-amber-700" />
+                      Active:{" "}
+                      {Object.entries(params.promo_family_multipliers)
+                        .map(([k, v]) => `${k} (${v}×)`)
+                        .join(", ")}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5 tabular-nums">
+                  {(() => {
+                    const topSlice = simData.top_families.slice(0, 10);
+                    const maxPicks = Math.max(
+                      ...topSlice.map((f) => f.effective_picks),
+                      1
+                    );
+                    return topSlice.map((fam) => {
+                      const isBoosted =
+                        (params.promo_family_multipliers?.[fam.family_id] ?? 1.0) >
+                        1.0;
+                      const pct = Math.max(
+                        8,
+                        Math.round((fam.effective_picks / maxPicks) * 100)
                       );
-                    })}
-                    {filteredMoves.length === 0 && (
-                      <tr>
-                        <td colSpan={7} className="py-8 text-center text-zinc-500">
-                          {simData.moves.length === 0
-                            ? "No moves exceeded hysteresis threshold (λ + ε)."
-                            : "No moves match current filter."}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Supervisor Quarantine Queue */}
-            <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 flex flex-col">
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <div className="flex items-center gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-700" />
-                  <h3 className="text-sm font-semibold text-zinc-900">
-                    Barcode Quarantine Queue
-                  </h3>
+                      return (
+                        <div
+                          key={fam.family_id}
+                          className={`rounded-md border p-2.5 text-xs transition-colors ${
+                            isBoosted
+                              ? "bg-amber-50/50 border-amber-300"
+                              : "bg-zinc-50/70 border-zinc-200"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 mb-1.5">
+                            <span className="font-mono font-bold text-zinc-900">
+                              {fam.family_id}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() => triggerQuickPromo(fam.family_id)}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
+                                isBoosted
+                                  ? "bg-amber-700 text-white border-amber-800"
+                                  : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400"
+                              }`}
+                            >
+                              {isBoosted ? "β=2× On" : "2× Boost"}
+                            </button>
+                          </div>
+                          <div className="w-full h-1.5 bg-zinc-200 rounded-full overflow-hidden mb-1">
+                            <div
+                              className={`h-full rounded-full ${
+                                isBoosted ? "bg-amber-700" : "bg-teal-700"
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="text-[11px] text-zinc-500 font-mono">
+                            {fam.effective_picks.toFixed(1)} eff. picks
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200">
-                  Never Guessed
-                </span>
               </div>
-              <p className="text-xs text-zinc-500 mb-2.5 tabular-nums">
-                Deterministic join:{" "}
-                <strong>
-                  {simData.ingestion_summary.valid_order_lines.toLocaleString()}
-                </strong>{" "}
-                valid /{" "}
-                {simData.ingestion_summary.total_order_lines.toLocaleString()}{" "}
-                lines.
-              </p>
-
-              {/* Reason Filter Pills */}
-              {quarantineReasons.length > 0 && (
-                <div className="flex flex-wrap gap-1 mb-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setQuarantineReasonFilter("ALL")}
-                    className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                      quarantineReasonFilter === "ALL"
-                        ? "bg-zinc-900 text-white border-zinc-900"
-                        : "bg-zinc-50 text-zinc-600 border-zinc-200"
-                    }`}
-                  >
-                    Sample ({simData.ingestion_summary.quarantine_sample.length})
-                  </button>
-                  {quarantineReasons.map(([reason, count]) => (
-                    <button
-                      key={reason}
-                      type="button"
-                      onClick={() => setQuarantineReasonFilter(reason)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
-                        quarantineReasonFilter === reason
-                          ? "bg-amber-700 text-white border-amber-800"
-                          : "bg-zinc-50 text-zinc-700 border-zinc-200"
-                      }`}
-                    >
-                      {reason} ({count})
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="overflow-y-auto max-h-64 border border-zinc-200 rounded-md telemetry-scroll">
-                <table className="w-full text-[11px] text-left tabular-nums">
-                  <thead className="bg-zinc-50 text-zinc-600 sticky top-0 border-b border-zinc-200">
-                    <tr>
-                      <th className="py-1.5 px-2">Order</th>
-                      <th className="py-1.5 px-2">Raw SKU / Slot</th>
-                      <th className="py-1.5 px-2">Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100">
-                    {filteredQuarantine.slice(0, 25).map((q) => (
-                      <tr key={q.row_index} className="hover:bg-zinc-50">
-                        <td className="py-1.5 px-2 font-mono text-zinc-800">
-                          {q.order_id}
-                        </td>
-                        <td className="py-1.5 px-2 font-mono text-zinc-600">
-                          {q.raw_sku_id || "<empty>"} /{" "}
-                          {q.raw_slot_id || "<empty>"}
-                        </td>
-                        <td className="py-1.5 px-2">
-                          <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-800 font-mono text-[10px] font-medium">
-                            {q.reason}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                    {filteredQuarantine.length === 0 && (
-                      <tr>
-                        <td colSpan={3} className="py-8 text-center text-zinc-500">
-                          Zero unresolved rows in this batch.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            )}
           </section>
         </>
       )}

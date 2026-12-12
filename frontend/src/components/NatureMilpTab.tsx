@@ -68,7 +68,7 @@ export const NatureMilpTab: React.FC<NatureMilpTabProps> = ({
   const objDelta = milp ? milp.greedy_objective - milp.milp_objective : 0;
 
   return (
-    <div className="space-y-5 tabular-nums">
+    <div className="space-y-6 tabular-nums">
       {/* 4-Stage Architecture Pipeline Strip */}
       <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-3">
@@ -344,65 +344,46 @@ export const NatureMilpTab: React.FC<NatureMilpTabProps> = ({
             Click <strong>Run Live Exact MILP</strong> above to benchmark Greedy-Repair against PuLP + HiGHS.
           </div>
         ) : (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-              <div className="p-3.5 rounded-md bg-zinc-50 border border-zinc-200">
-                <div className="text-zinc-500">MILP Solver Status</div>
-                <div className="text-base font-bold text-teal-800 mt-1">
-                  {milp.milp_status}
-                </div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">
-                  {milp.subinstance_skus} SKUs / {milp.subinstance_slots} slots
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-md bg-zinc-50 border border-zinc-200">
-                <div className="text-zinc-500">Exact MILP Objective</div>
-                <div className="text-base font-bold text-zinc-900 mt-1 font-mono">
-                  {milp.milp_objective.toFixed(2)}
-                </div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">
-                  {milp.milp_moves_used} / {milp.budget_m} moves
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-md bg-zinc-50 border border-zinc-200">
-                <div className="text-zinc-500">Greedy-Repair Objective</div>
-                <div className="text-base font-bold text-zinc-900 mt-1 font-mono">
-                  {milp.greedy_objective.toFixed(2)}
-                </div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">
-                  {milp.greedy_moves_used} / {milp.budget_m} moves
-                </div>
-              </div>
-
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <div className="p-3.5 rounded-md bg-teal-50/60 border border-teal-200">
                 <div className="text-teal-900 font-medium">Optimality Gap</div>
-                <div className="text-base font-bold text-teal-900 mt-1 font-mono">
+                <div className="text-xl font-bold text-teal-900 mt-1 font-mono">
                   {milp.optimality_gap_pct.toFixed(4)}%
                 </div>
-                <div className="text-[11px] text-teal-800 mt-0.5">
+                <div className="text-[11px] text-teal-800 mt-1">
                   {milp.optimality_gap_pct < 0.005
-                    ? "Exact optimal match"
-                    : `Near-optimal (+${objDelta.toFixed(2)} units)`}
+                    ? `Exact match (${milp.milp_status})`
+                    : `Near-optimal (+${objDelta.toFixed(2)} units · ${milp.milp_status})`}
                 </div>
               </div>
 
               <div className="p-3.5 rounded-md bg-zinc-50 border border-zinc-200">
                 <div className="text-zinc-600 font-medium">Runtime Speedup</div>
-                <div className="text-base font-bold text-zinc-900 mt-1 font-mono">
+                <div className="text-xl font-bold text-zinc-900 mt-1 font-mono">
                   {speedup.toFixed(1)}× faster
                 </div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">
+                <div className="text-[11px] text-zinc-500 mt-1">
                   {milp.greedy_runtime_ms.toFixed(2)} ms vs.{" "}
-                  {milp.milp_runtime_ms.toFixed(1)} ms
+                  {milp.milp_runtime_ms.toFixed(1)} ms ({milp.subinstance_skus} SKUs)
                 </div>
               </div>
 
               <div className="p-3.5 rounded-md bg-zinc-50 border border-zinc-200">
-                <div className="text-zinc-500">Safety Verification</div>
+                <div className="text-zinc-600 font-medium">MILP vs. Greedy Objective</div>
+                <div className="text-xl font-bold text-zinc-900 mt-1 font-mono">
+                  {milp.greedy_objective.toFixed(2)}
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">
+                  Exact MILP: {milp.milp_objective.toFixed(2)} ({milp.greedy_moves_used}/
+                  {milp.budget_m} moves)
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-md bg-zinc-50 border border-zinc-200">
+                <div className="text-zinc-600 font-medium">Safety Verification</div>
                 <div
-                  className={`text-base font-bold mt-1 inline-flex items-center gap-1 ${
+                  className={`text-xl font-bold mt-1 inline-flex items-center gap-1.5 ${
                     milp.constraints_verified
                       ? "text-teal-800"
                       : "text-red-700"
@@ -411,8 +392,8 @@ export const NatureMilpTab: React.FC<NatureMilpTabProps> = ({
                   <CheckCircle2 className="w-4 h-4" />
                   {milp.constraints_verified ? "0 Violations" : "Violation"}
                 </div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">
-                  Z<sub>s</sub> + cap<sub>l</sub> = 1
+                <div className="text-[11px] text-zinc-500 mt-1">
+                  Hard Z<sub>s</sub> locks + cap<sub>l</sub> = 1 ({milp.subinstance_slots} slots)
                 </div>
               </div>
             </div>

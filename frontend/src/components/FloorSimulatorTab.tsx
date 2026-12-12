@@ -22,6 +22,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Truck,
   X,
 } from "lucide-react";
@@ -50,7 +51,6 @@ type InspectorTab = "rack" | "moves";
 
 const PICKER_SPEED_MPS = 1.4;
 
-// 2D SVG transform constants (100m x 80m)
 const PAD_X = 52;
 const PAD_TOP = 38;
 const PAD_BOTTOM = 36;
@@ -61,7 +61,6 @@ const SVG_H = 80 * SCALE_Y + PAD_TOP + PAD_BOTTOM;
 const sx = (x: number) => PAD_X + x * SCALE_X;
 const sy = (y: number) => PAD_TOP + (80 - y) * SCALE_Y;
 
-// Restrained sequential ramp on dark charcoal (#12151B): pale teal -> teal -> muted slate -> warm terracotta
 const PERCEPTUAL_STOPS: [number, [number, number, number]][] = [
   [0.0, [153, 246, 228]],
   [0.35, [20, 184, 166]],
@@ -170,7 +169,6 @@ function samplePolylineAt(
   return { x: last[0], y: last[1], completed: waypoints };
 }
 
-// Centered isometric projection for 100m x 80m floor into 960 x 560 viewport
 function isoProject(x: number, y: number, z = 0): [number, number] {
   const u = x - 50;
   const v = y - 40;
@@ -256,7 +254,7 @@ function tierColor(
 }
 
 /* ============================================================================
-   ZERO-RERENDER ANIMATED FORKLIFT MARKER (DIRECT DOM SVG TRANSFORM)
+   ZERO-RERENDER ANIMATED FORKLIFT MARKER
    ============================================================================ */
 interface AnimatedForkliftMarkerProps {
   approvedMoves: SlottingMove[];
@@ -364,7 +362,7 @@ const AnimatedForkliftMarker: React.FC<AnimatedForkliftMarkerProps> = React.memo
 );
 
 /* ============================================================================
-   MEMOIZED 2D BLUEPRINT LAYER
+   MEMOIZED 2D BLUEPRINT LAYER (PRECOMPUTED EDGE GEOMETRY)
    ============================================================================ */
 interface BlueprintFloorLayerProps {
   nodes: TimelineLayoutNode[];
@@ -402,6 +400,25 @@ const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
     onSelectBay,
     onHoverBay,
   }) => {
+    const precomputedEdges = useMemo(
+      () =>
+        edges.map((e, idx) => {
+          const u = nodeById.get(e.source);
+          const v = nodeById.get(e.target);
+          if (!u || !v) return null;
+          return {
+            idx,
+            x1: sx(u.x_m),
+            y1: sy(u.y_m),
+            x2: sx(v.x_m),
+            y2: sy(v.y_m),
+            capacity: Math.max(e.capacity, 1),
+            blocked: e.blocked,
+          };
+        }),
+      [edges, nodeById]
+    );
+
     return (
       <svg
         viewBox={`0 0 ${SVG_W} ${SVG_H}`}
@@ -436,7 +453,6 @@ const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
 
         <rect x={0} y={0} width={SVG_W} height={SVG_H} fill="url(#simCadGrid)" />
 
-        {/* Zone Hairline Frames */}
         {[
           {
             label: "CHILLED ZONE (A01–A04 · Zs LOCKED)",
@@ -484,7 +500,6 @@ const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
           </g>
         ))}
 
-        {/* Interactive Aisle Chips A01..A20 */}
         {Array.from({ length: 20 }, (_, i) => {
           const aNum = i + 1;
           const x = 5.0 * (i + 0.5);
@@ -518,17 +533,14 @@ const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
           );
         })}
 
-        {/* Physarum Conductance Edges */}
-        {edges.map((e, idx) => {
-          const u = nodeById.get(e.source);
-          const v = nodeById.get(e.target);
-          if (!u || !v) return null;
-          const cond = currentFrame.edge_conductivities[idx] ?? 1.0;
-          const flux = Math.abs(currentFrame.edge_fluxes[idx] ?? 0);
+        {precomputedEdges.map((pe) => {
+          if (!pe) return null;
+          const cond = currentFrame.edge_conductivities[pe.idx] ?? 1.0;
+          const flux = Math.abs(currentFrame.edge_fluxes[pe.idx] ?? 0);
           const dNorm = Math.max(0.15, Math.min(2.5, cond));
-          const loadRatio = flux / Math.max(e.capacity, 1);
-          const strokeW = e.blocked ? 2.0 : 0.9 + dNorm * 2.0;
-          const strokeColor = e.blocked
+          const loadRatio = flux / pe.capacity;
+          const strokeW = pe.blocked ? 2.0 : 0.9 + dNorm * 2.0;
+          const strokeColor = pe.blocked
             ? "#E05252"
             : loadRatio > 0.85
             ? "#D97706"
@@ -540,15 +552,15 @@ const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
 
           return (
             <line
-              key={idx}
-              x1={sx(u.x_m)}
-              y1={sy(u.y_m)}
-              x2={sx(v.x_m)}
-              y2={sy(v.y_m)}
+              key={pe.idx}
+              x1={pe.x1}
+              y1={pe.y1}
+              x2={pe.x2}
+              y2={pe.y2}
               stroke={strokeColor}
               strokeWidth={strokeW}
-              strokeOpacity={e.blocked ? 0.9 : 0.85}
-              strokeDasharray={e.blocked ? "4 3" : undefined}
+              strokeOpacity={pe.blocked ? 0.9 : 0.85}
+              strokeDasharray={pe.blocked ? "4 3" : undefined}
               style={{
                 transition: "stroke-width 280ms ease, stroke 280ms ease",
               }}
@@ -556,7 +568,6 @@ const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
           );
         })}
 
-        {/* Relocation Arcs for Current Night */}
         {animateMoves &&
           approvedMoves.map((m) => {
             const fn = nodeById.get(slotIdToBayNode(m.from_slot_id));
@@ -596,7 +607,6 @@ const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
             );
           })}
 
-        {/* Bay Nodes & Dock */}
         {nodes.map((n) => {
           if (n.kind === "intersection") {
             return (
@@ -675,7 +685,7 @@ const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
 );
 
 /* ============================================================================
-   MEMOIZED 2.5D ISOMETRIC RACK LAYER
+   MEMOIZED 2.5D ISOMETRIC RACK LAYER (PRECOMPUTED RACK + EDGE GEOMETRY)
    ============================================================================ */
 interface IsoFloorLayerProps {
   sortedIsoBays: TimelineLayoutNode[];
@@ -738,7 +748,6 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
           isoProject(43, 0, 0),
         ]),
         dockLabel: isoProject(50, -5.5, 0),
-        rearMid: isoProject(50, 86, 32),
         zoneBadges: [
           {
             label: "CHILLED · A01–A04",
@@ -762,7 +771,27 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
       };
     }, []);
 
-    // Precompute isometric rack faces once (only colors change across frames)
+    const precomputedIsoEdges = useMemo(
+      () =>
+        edges.map((e, idx) => {
+          const u = nodeById.get(e.source);
+          const v = nodeById.get(e.target);
+          if (!u || !v) return null;
+          const [x1, y1] = isoProject(u.x_m, u.y_m, 0);
+          const [x2, y2] = isoProject(v.x_m, v.y_m, 0);
+          return {
+            idx,
+            x1,
+            y1,
+            x2,
+            y2,
+            capacity: Math.max(e.capacity, 1),
+            blocked: e.blocked,
+          };
+        }),
+      [edges, nodeById]
+    );
+
     const rackFacesCache = useMemo(() => {
       const hw = 0.98;
       const hd = 1.55;
@@ -784,7 +813,6 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
         viewBox="0 0 960 560"
         className="w-full min-w-[740px] h-auto select-none block"
       >
-        {/* Floor Slab & Zone Outlines */}
         <polygon
           points={floorGeometry.slab}
           fill="#171B23"
@@ -806,7 +834,6 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
           strokeWidth={0.9}
         />
 
-        {/* Dispatch Dock Platform at (50, 0) */}
         <polygon
           points={floorGeometry.dockPoly}
           fill="#1F242E"
@@ -823,17 +850,14 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
           DISPATCH DOCK (p=0)
         </text>
 
-        {/* Floor-Level Physarum Conductance Channels */}
-        {edges.map((e, idx) => {
-          const u = nodeById.get(e.source);
-          const v = nodeById.get(e.target);
-          if (!u || !v) return null;
-          const cond = currentFrame.edge_conductivities[idx] ?? 1.0;
-          const flux = Math.abs(currentFrame.edge_fluxes[idx] ?? 0);
+        {precomputedIsoEdges.map((pe) => {
+          if (!pe) return null;
+          const cond = currentFrame.edge_conductivities[pe.idx] ?? 1.0;
+          const flux = Math.abs(currentFrame.edge_fluxes[pe.idx] ?? 0);
           const dNorm = Math.max(0.15, Math.min(2.5, cond));
-          const loadRatio = flux / Math.max(e.capacity, 1);
-          const strokeW = e.blocked ? 1.8 : 0.8 + dNorm * 1.5;
-          const strokeColor = e.blocked
+          const loadRatio = flux / pe.capacity;
+          const strokeW = pe.blocked ? 1.8 : 0.8 + dNorm * 1.5;
+          const strokeColor = pe.blocked
             ? "#E05252"
             : loadRatio > 0.85
             ? "#D97706"
@@ -841,18 +865,16 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
             ? "#2DD4BF"
             : "#323946";
 
-          const [x1, y1] = isoProject(u.x_m, u.y_m, 0);
-          const [x2, y2] = isoProject(v.x_m, v.y_m, 0);
           return (
             <line
-              key={idx}
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
+              key={pe.idx}
+              x1={pe.x1}
+              y1={pe.y1}
+              x2={pe.x2}
+              y2={pe.y2}
               stroke={strokeColor}
               strokeWidth={strokeW}
-              strokeDasharray={e.blocked ? "4 3" : undefined}
+              strokeDasharray={pe.blocked ? "4 3" : undefined}
               style={{
                 transition: "stroke-width 280ms ease, stroke 280ms ease",
               }}
@@ -860,7 +882,6 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
           );
         })}
 
-        {/* 240 Three-Tier Isometric Rack Stacks (Painter-Sorted Back to Front) */}
         {rackFacesCache.map(({ node: n, tierFaces }) => {
           const bIdx = bayIndex.get(n.node_id) ?? 0;
           const hotTriple = currentFrame.bay_level_hot[bIdx] ?? [0, 0, 0];
@@ -910,7 +931,6 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
           );
         })}
 
-        {/* Overhead Zone Badges (rendered AFTER racks so text is never occluded) */}
         {floorGeometry.zoneBadges.map((zb) => (
           <g
             key={zb.label}
@@ -938,7 +958,6 @@ const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
           </g>
         ))}
 
-        {/* Overhead Relocation Arcs in 2.5D */}
         {animateMoves &&
           approvedMoves.map((m) => {
             const fn = nodeById.get(slotIdToBayNode(m.from_slot_id));
@@ -1012,16 +1031,13 @@ const TrajectoryChartPanel: React.FC<TrajectoryChartPanelProps> = React.memo(
     currentNight,
   }) => (
     <div className="lg:col-span-7 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div>
-          <h3 className="text-sm font-semibold text-zinc-900">
-            Mean Pick Walk Distance Trajectory (Night 1 → {numNights})
-          </h3>
-          <p className="text-xs text-zinc-500">
-            Tracks Static ABC vs. Demand COI vs. MORPHOSLOT across the Night{" "}
-            {seasonalFlipNight} seasonal shift
-          </p>
-        </div>
+      <div className="mb-2">
+        <h3 className="text-sm font-semibold text-zinc-900">
+          Pick Walk Trajectory (Night 1 → {numNights})
+        </h3>
+        <p className="text-xs text-zinc-500">
+          Mean meters/order across the Night {seasonalFlipNight} seasonal shift
+        </p>
       </div>
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%">
@@ -1165,11 +1181,12 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
   const [floorView, setFloorView] = useState<FloorView>("25d");
   const [layer2D, setLayer2D] = useState<Layer2D>("cost");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("rack");
+  const [optionsOpen, setOptionsOpen] = useState<boolean>(false);
 
   // Mode 1: Multi-Night Playback State
   const [nightIdx, setNightIdx] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [playSpeed, setPlaySpeed] = useState<0.5 | 1 | 2>(1);
+  const [playSpeed, setPlaySpeed] = useState<1 | 2>(1);
   const [animateMoves, setAnimateMoves] = useState<boolean>(true);
   const [selectedBayId, setSelectedBayId] = useState<string>("B_10_01");
   const [focusedMoveSeq, setFocusedMoveSeq] = useState<number | null>(null);
@@ -1197,10 +1214,9 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     setRaceTimeSec(0);
   }, [timeline]);
 
-  // Multi-night playback timer
   useEffect(() => {
     if (!isPlaying || !timeline || timeline.frames.length === 0) return;
-    const intervalMs = Math.round(950 / playSpeed);
+    const intervalMs = Math.round(900 / playSpeed);
     const id = window.setInterval(() => {
       setNightIdx((prev) => {
         if (prev >= timeline.frames.length - 1) {
@@ -1301,7 +1317,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     };
   }, [activeOrder]);
 
-  // Capped ~24fps ticker for Mode 2 S-Shape Race
   useEffect(() => {
     if (simMode !== "race" || !racePlaying || !activeOrder) return;
     let raf = 0;
@@ -1390,129 +1405,188 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
       : [0, 0, 0];
   const selectedBayInventory = timeline?.bay_inventory_final[selectedBayId];
 
-  return (
-    <div className="space-y-4 tabular-nums">
-      {/* Compact Simulation Toolbar */}
-      <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-3.5 flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Mode Switch */}
-        <div
-          role="group"
-          aria-label="Simulation mode"
-          className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-xs font-semibold"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setRacePlaying(false);
-              setSimMode("timelapse");
-            }}
-            className={`px-3 py-1.5 rounded-[5px] inline-flex items-center gap-1.5 transition-colors ${
-              simMode === "timelapse"
-                ? "bg-zinc-900 text-white shadow-sm"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            1. Multi-Night Time-Lapse
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setIsPlaying(false);
-              setSimMode("race");
-            }}
-            className={`px-3 py-1.5 rounded-[5px] inline-flex items-center gap-1.5 transition-colors ${
-              simMode === "race"
-                ? "bg-zinc-900 text-white shadow-sm"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <Compass className="w-3.5 h-3.5" />
-            2. S-Shape Picker Race
-          </button>
-        </div>
+  const milestones = useMemo(() => {
+    if (!timeline) return [];
+    const total = timeline.frames.length;
+    const flipIdx = Math.max(
+      0,
+      Math.min(total - 1, timeline.metadata.seasonal_flip_night - 1)
+    );
+    return [
+      { label: "N1 Start", idx: 0 },
+      { label: `N${Math.max(1, flipIdx)} Pre-Flip`, idx: Math.max(0, flipIdx - 1) },
+      { label: `N${flipIdx + 1} Flip`, idx: flipIdx },
+      { label: `N${total} Adapted`, idx: total - 1 },
+    ];
+  }, [timeline]);
 
-        {/* Right: Uniform Scenario & Scale Controls */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+  return (
+    <div className="space-y-5 tabular-nums">
+      {/* Unified Single-Row Top Control Bar */}
+      <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Left: Mode Switch */}
           <div
             role="group"
-            aria-label="Scenario preset"
-            className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 font-medium"
+            aria-label="Simulation mode"
+            className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-xs font-semibold"
           >
-            {(
-              [
-                { id: "normal", label: "Normal" },
-                { id: "surge30", label: "+30% Surge" },
-                { id: "blocked10", label: "Blocked A10" },
-              ] as const
-            ).map((sc) => (
-              <button
-                key={sc.id}
-                type="button"
-                disabled={loading}
-                onClick={() => applySimPreset(sc.id)}
-                className={`px-2.5 py-1 rounded-[5px] text-[11px] transition-colors ${
-                  activeScenarioKey === sc.id
-                    ? "bg-white text-zinc-900 font-semibold shadow-sm"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                {sc.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setRacePlaying(false);
+                setSimMode("timelapse");
+              }}
+              className={`px-3 py-1.5 rounded-[5px] inline-flex items-center gap-1.5 transition-colors ${
+                simMode === "timelapse"
+                  ? "bg-zinc-900 text-white shadow-sm"
+                  : "text-zinc-600 hover:text-zinc-900"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Time-Lapse
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsPlaying(false);
+                setSimMode("race");
+              }}
+              className={`px-3 py-1.5 rounded-[5px] inline-flex items-center gap-1.5 transition-colors ${
+                simMode === "race"
+                  ? "bg-zinc-900 text-white shadow-sm"
+                  : "text-zinc-600 hover:text-zinc-900"
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5" />
+              Order Race
+            </button>
           </div>
 
-          <label className="inline-flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-md px-2 py-1 text-[11px]">
-            <span className="text-zinc-500 font-medium">SKUs</span>
-            <select
-              value={params.num_skus}
-              disabled={loading}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                const next = {
-                  ...params,
-                  num_skus: val,
-                  orders_per_night: val >= 2000 ? 240 : 160,
-                };
-                onParamsChange(next);
-                void onRunTimeline(next);
-              }}
-              className="bg-transparent font-mono font-semibold text-zinc-900 focus:outline-none"
-            >
-              <option value={1200}>1,200 (Fast)</option>
-              <option value={2000}>2,000</option>
-              <option value={4000}>4,000 (Full)</option>
-            </select>
-          </label>
+          {/* Right: View + Scenario + Options */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {simMode === "timelapse" && (
+              <div
+                role="group"
+                aria-label="Floor projection"
+                className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium"
+              >
+                <button
+                  type="button"
+                  onClick={() => setFloorView("2d")}
+                  className={`px-2.5 py-1 rounded-[5px] transition-colors ${
+                    floorView === "2d"
+                      ? "bg-white text-zinc-900 font-semibold shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  2D
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFloorView("25d")}
+                  className={`px-2.5 py-1 rounded-[5px] inline-flex items-center gap-1 transition-colors ${
+                    floorView === "25d"
+                      ? "bg-white text-zinc-900 font-semibold shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  <Box className="w-3 h-3" />
+                  2.5D
+                </button>
+              </div>
+            )}
 
-          <label className="inline-flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-md px-2 py-1 text-[11px]">
-            <span className="text-zinc-500 font-medium">Budget M</span>
-            <select
-              value={params.move_budget}
-              disabled={loading}
-              onChange={(e) => {
-                const next = { ...params, move_budget: Number(e.target.value) };
-                onParamsChange(next);
-                void onRunTimeline(next);
-              }}
-              className="bg-transparent font-mono font-semibold text-zinc-900 focus:outline-none"
-            >
-              <option value={15}>15</option>
-              <option value={25}>25</option>
-              <option value={40}>40</option>
-            </select>
-          </label>
+            <label className="inline-flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1 text-[11px]">
+              <span className="text-zinc-500 font-medium">Scenario</span>
+              <select
+                aria-label="Scenario preset"
+                value={activeScenarioKey}
+                disabled={loading}
+                onChange={(e) =>
+                  applySimPreset(e.target.value as "normal" | "surge30" | "blocked10")
+                }
+                className="bg-transparent font-semibold text-zinc-900 focus:outline-none"
+              >
+                <option value="normal">Normal</option>
+                <option value="surge30">+30% Surge</option>
+                <option value="blocked10">Blocked A10</option>
+              </select>
+            </label>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void onRunTimeline(params)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            {loading ? "Simulating…" : "Re-run"}
-          </button>
+            <button
+              type="button"
+              aria-expanded={optionsOpen}
+              onClick={() => setOptionsOpen((o) => !o)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                optionsOpen
+                  ? "bg-zinc-900 text-white border-zinc-900"
+                  : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Options
+            </button>
+          </div>
         </div>
+
+        {/* Collapsible Scale & Budget Options */}
+        {optionsOpen && (
+          <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1.5 text-[11px]">
+                <span className="text-zinc-500 font-medium">SKU Scale</span>
+                <select
+                  value={params.num_skus}
+                  disabled={loading}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    const next = {
+                      ...params,
+                      num_skus: val,
+                      orders_per_night: val >= 2000 ? 240 : 160,
+                    };
+                    onParamsChange(next);
+                    void onRunTimeline(next);
+                  }}
+                  className="bg-transparent font-mono font-semibold text-zinc-900 focus:outline-none"
+                >
+                  <option value={1200}>1,200 (Fast)</option>
+                  <option value={2000}>2,000</option>
+                  <option value={4000}>4,000 (Full)</option>
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1.5 text-[11px]">
+                <span className="text-zinc-500 font-medium">Budget M</span>
+                <select
+                  value={params.move_budget}
+                  disabled={loading}
+                  onChange={(e) => {
+                    const next = { ...params, move_budget: Number(e.target.value) };
+                    onParamsChange(next);
+                    void onRunTimeline(next);
+                  }}
+                  className="bg-transparent font-mono font-semibold text-zinc-900 focus:outline-none"
+                >
+                  <option value={15}>15 moves/n</option>
+                  <option value={25}>25 moves/n</option>
+                  <option value={40}>40 moves/n</option>
+                </select>
+              </label>
+            </div>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void onRunTimeline(params)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              {loading ? "Simulating…" : "Re-run Timeline"}
+            </button>
+          </div>
+        )}
       </section>
 
       {error && (
@@ -1528,7 +1602,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
         </div>
       )}
 
-      {/* Loading Skeleton */}
       {!timeline && loading && (
         <div className="space-y-4 animate-pulse">
           <div className="h-[460px] rounded-lg bg-[#12151B] border border-zinc-800" />
@@ -1540,21 +1613,20 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
       )}
 
       {/* =====================================================================
-          MODE 1: MULTI-NIGHT WAREHOUSE TIME-LAPSE (2D & 2.5D ISOMETRIC)
+          MODE 1: MULTI-NIGHT WAREHOUSE TIME-LAPSE
          ===================================================================== */}
       {timeline && currentFrame && simMode === "timelapse" && (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
             {/* Viewport Header */}
             <div className="px-4 py-2.5 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-sm font-semibold text-zinc-900">
-                  ~8,000 m² Floor Simulation · Night {currentFrame.night_day} /{" "}
-                  {timeline.metadata.num_nights}
+                  Night {currentFrame.night_day} / {timeline.metadata.num_nights}
                 </h2>
                 {currentFrame.is_seasonal_flip ? (
                   <span className="px-2 py-0.5 rounded border border-amber-700/40 bg-amber-50 text-amber-800 text-[10px] font-semibold uppercase tracking-wide">
-                    Seasonal Demand Flip
+                    Seasonal Flip
                   </span>
                 ) : currentFrame.night_day > timeline.metadata.seasonal_flip_night ? (
                   <span className="px-2 py-0.5 rounded border border-teal-700/30 bg-teal-50 text-teal-800 text-[10px] font-medium">
@@ -1568,38 +1640,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* 2D vs 2.5D Isometric Switch */}
-                <div
-                  role="group"
-                  aria-label="Floor projection"
-                  className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setFloorView("2d")}
-                    className={`px-2.5 py-1 rounded-[5px] transition-colors ${
-                      floorView === "2d"
-                        ? "bg-zinc-900 text-white"
-                        : "text-zinc-600 hover:text-zinc-900"
-                    }`}
-                  >
-                    2D Blueprint
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFloorView("25d")}
-                    className={`px-2.5 py-1 rounded-[5px] inline-flex items-center gap-1 transition-colors ${
-                      floorView === "25d"
-                        ? "bg-zinc-900 text-white"
-                        : "text-zinc-600 hover:text-zinc-900"
-                    }`}
-                  >
-                    <Box className="w-3 h-3" />
-                    2.5D Isometric Racks
-                  </button>
-                </div>
-
-                {/* Layer Selector (2D Mode) */}
                 {floorView === "2d" && (
                   <div
                     role="group"
@@ -1608,9 +1648,9 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   >
                     {(
                       [
-                        { id: "cost", label: "Cost C_l" },
-                        { id: "conductivity", label: "Conductance D_ij" },
-                        { id: "load", label: "Sink w_l" },
+                        { id: "cost", label: "Cost" },
+                        { id: "conductivity", label: "Conductance" },
+                        { id: "load", label: "Load" },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1644,12 +1684,11 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               </div>
             </div>
 
-            {/* Blocked Aisle Notice Strip */}
             {params.blocked_aisles.length > 0 && (
               <div className="px-4 py-1.5 bg-red-50/70 border-b border-red-200/80 flex flex-wrap items-center gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1 font-semibold text-red-800">
                   <AlertOctagon className="w-3.5 h-3.5" />
-                  Blocked Aisles (click to unblock):
+                  Blocked Aisles:
                 </span>
                 {params.blocked_aisles.map((aNum) => (
                   <button
@@ -1674,7 +1713,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               {loading && (
                 <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-900/95 border border-zinc-700 text-[11px] font-medium text-zinc-200">
                   <RefreshCw className="w-3 h-3 animate-spin text-teal-400" />
-                  Recomputing 20-night field…
+                  Updating…
                 </div>
               )}
 
@@ -1714,7 +1753,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                 />
               )}
 
-              {/* Hover Telemetry Tooltip */}
               {hoverBay && (() => {
                 const bn = layoutMaps.nodeById.get(hoverBay.bayId);
                 const idx = layoutMaps.bayIndex.get(hoverBay.bayId);
@@ -1754,78 +1792,78 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               })()}
             </div>
 
-            {/* Playback Transport & Night Scrubber */}
-            <div className="px-4 py-3 bg-zinc-50 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (nightIdx >= timeline.frames.length - 1 && !isPlaying) {
-                      setNightIdx(0);
-                    }
-                    setIsPlaying((p) => !p);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors"
-                >
-                  {isPlaying ? (
-                    <>
-                      <Pause className="w-3.5 h-3.5" />
-                      Pause
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5" />
-                      Play Nights
-                    </>
-                  )}
-                </button>
+            {/* Playback Transport + Milestone Quick-Jumps */}
+            <div className="px-4 py-3 bg-zinc-50 border-t border-zinc-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (nightIdx >= timeline.frames.length - 1 && !isPlaying) {
+                        setNightIdx(0);
+                      }
+                      setIsPlaying((p) => !p);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors"
+                  >
+                    {isPlaying ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" />
+                        Pause
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        Play Nights
+                      </>
+                    )}
+                  </button>
 
-                <button
-                  type="button"
-                  aria-label="Previous night"
-                  disabled={nightIdx <= 0}
-                  onClick={() => {
-                    setIsPlaying(false);
-                    setNightIdx((n) => Math.max(0, n - 1));
-                  }}
-                  className="p-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 disabled:opacity-40"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next night"
-                  disabled={nightIdx >= timeline.frames.length - 1}
-                  onClick={() => {
-                    setIsPlaying(false);
-                    setNightIdx((n) => Math.min(timeline.frames.length - 1, n + 1));
-                  }}
-                  className="p-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 disabled:opacity-40"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+                  <button
+                    type="button"
+                    aria-label="Previous night"
+                    disabled={nightIdx <= 0}
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setNightIdx((n) => Math.max(0, n - 1));
+                    }}
+                    className="p-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next night"
+                    disabled={nightIdx >= timeline.frames.length - 1}
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setNightIdx((n) => Math.min(timeline.frames.length - 1, n + 1));
+                    }}
+                    className="p-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 disabled:opacity-40"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
 
-                <div className="inline-flex rounded-md bg-white border border-zinc-200 p-0.5 text-[11px] font-mono">
-                  {([0.5, 1, 2] as const).map((sp) => (
-                    <button
-                      key={sp}
-                      type="button"
-                      onClick={() => setPlaySpeed(sp)}
-                      className={`px-2 py-0.5 rounded-[4px] ${
-                        playSpeed === sp
-                          ? "bg-zinc-900 text-white font-semibold"
-                          : "text-zinc-600 hover:text-zinc-900"
-                      }`}
-                    >
-                      {sp}×
-                    </button>
-                  ))}
+                  <div className="inline-flex rounded-md bg-white border border-zinc-200 p-0.5 text-[11px] font-mono">
+                    {([1, 2] as const).map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        onClick={() => setPlaySpeed(sp)}
+                        className={`px-2 py-0.5 rounded-[4px] ${
+                          playSpeed === sp
+                            ? "bg-zinc-900 text-white font-semibold"
+                            : "text-zinc-600 hover:text-zinc-900"
+                        }`}
+                      >
+                        {sp}×
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              {/* Scrubber Slider with Seasonal Flip Marker */}
-              <div className="flex-1 min-w-[200px] max-w-md space-y-1">
-                <div className="relative flex items-center">
+                {/* Scrubber */}
+                <div className="flex-1 min-w-[180px] max-w-md flex items-center gap-2">
                   <input
                     type="range"
                     aria-label="Night timeline scrubber"
@@ -1839,51 +1877,60 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                     className="morpho-slider w-full"
                   />
                 </div>
-                <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
-                  <span>N1</span>
-                  <span className="text-amber-700 font-semibold">
-                    N{timeline.metadata.seasonal_flip_night} Flip
-                  </span>
-                  <span>N{timeline.metadata.num_nights}</span>
+
+                {/* 3 Crisp Live Metrics */}
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <div>
+                    <span className="text-zinc-500">Walk: </span>
+                    <strong className="font-mono text-zinc-900">
+                      {currentFrame.metrics.morphoslot_distance_m.toFixed(1)} m
+                    </strong>{" "}
+                    <span className="font-mono text-teal-700 font-semibold">
+                      (
+                      {(
+                        ((currentFrame.metrics.morphoslot_distance_m -
+                          currentFrame.metrics.static_abc_distance_m) /
+                          Math.max(currentFrame.metrics.static_abc_distance_m, 1)) *
+                        100
+                      ).toFixed(1)}
+                      %)
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500">Moves: </span>
+                    <strong className="font-mono text-zinc-900">
+                      {currentFrame.metrics.moves_used}/{timeline.metadata.move_budget}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500">Violations: </span>
+                    <strong className="font-mono text-teal-700">
+                      {currentFrame.metrics.zone_violations}
+                    </strong>
+                  </div>
                 </div>
               </div>
 
-              {/* Compact Night Telemetry Readout */}
-              <div className="flex flex-wrap items-center gap-4 text-xs">
-                <div>
-                  <span className="text-zinc-500">Walk: </span>
-                  <strong className="font-mono text-zinc-900">
-                    {currentFrame.metrics.morphoslot_distance_m.toFixed(1)} m
-                  </strong>{" "}
-                  <span className="font-mono text-teal-700 font-semibold">
-                    (
-                    {(
-                      ((currentFrame.metrics.morphoslot_distance_m -
-                        currentFrame.metrics.static_abc_distance_m) /
-                        Math.max(currentFrame.metrics.static_abc_distance_m, 1)) *
-                      100
-                    ).toFixed(1)}
-                    %)
-                  </span>
-                </div>
-                <div>
-                  <span className="text-zinc-500">Moves: </span>
-                  <strong className="font-mono text-zinc-900">
-                    {currentFrame.metrics.moves_used}/{timeline.metadata.move_budget}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-zinc-500">Gini: </span>
-                  <strong className="font-mono text-zinc-900">
-                    {currentFrame.metrics.aisle_gini_morphoslot.toFixed(3)}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-zinc-500">Violations: </span>
-                  <strong className="font-mono text-teal-700">
-                    {currentFrame.metrics.zone_violations}
-                  </strong>
-                </div>
+              {/* Milestone Quick-Jump Pills */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-zinc-400 mr-1">Jump to:</span>
+                {milestones.map((ms) => (
+                  <button
+                    key={ms.label}
+                    type="button"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setNightIdx(ms.idx);
+                    }}
+                    className={`px-2 py-0.5 rounded border font-mono transition-colors ${
+                      nightIdx === ms.idx
+                        ? "bg-zinc-900 text-white border-zinc-900 font-semibold"
+                        : "bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-100"
+                    }`}
+                  >
+                    {ms.label}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
@@ -1898,7 +1945,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               currentNight={currentFrame.night_day}
             />
 
-            {/* Right: 3-Tier Rack Cross-Section & Nightly Move Log */}
             <div className="lg:col-span-5 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 flex flex-col">
               <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-200 mb-3">
                 <div className="flex items-center gap-1.5">
@@ -1941,25 +1987,13 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               {inspectorTab === "rack" ? (
                 <div className="space-y-2.5 flex-1">
                   <p className="text-[11px] text-zinc-500">
-                    Click any bay on the 2D or 2.5D floor to inspect its 3 vertical rack tiers (final-night SKU snapshot &amp; live Night {currentFrame.night_day} demand heat).
+                    Click any bay on the floor to inspect its 3 rack tiers (final-night SKU snapshot &amp; Night {currentFrame.night_day} demand).
                   </p>
                   {(
                     [
-                      {
-                        lvl: "H" as const,
-                        title: "Level H · High Reserve",
-                        idx: 2,
-                      },
-                      {
-                        lvl: "M" as const,
-                        title: "Level M · Mid Reach",
-                        idx: 1,
-                      },
-                      {
-                        lvl: "G" as const,
-                        title: "Level G · Golden Zone (Ground)",
-                        idx: 0,
-                      },
+                      { lvl: "H" as const, title: "Level H · High Reserve", idx: 2 },
+                      { lvl: "M" as const, title: "Level M · Mid Reach", idx: 1 },
+                      { lvl: "G" as const, title: "Level G · Golden Zone (Ground)", idx: 0 },
                     ] as const
                   ).map((tier) => {
                     const hotVal = selectedBayHot[tier.idx] ?? 0;
@@ -1979,7 +2013,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                             {tier.title}
                           </span>
                           <span className="font-mono text-[10px] text-zinc-600">
-                            {occCount}/6 slots · {hotVal.toFixed(1)} eff. picks
+                            {occCount}/6 slots · {hotVal.toFixed(1)} picks
                           </span>
                         </div>
                         {slots.length > 0 ? (
@@ -2070,20 +2104,86 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
           MODE 2: SYNCHRONIZED BEFORE-VS-AFTER S-SHAPE PICKER RACE
          ===================================================================== */}
       {timeline && simMode === "race" && activeOrder && (
-        <div className="space-y-4">
-          {/* Order Selector & Race Controls */}
+        <div className="space-y-5">
+          {/* Clean Order Selector & Comparison Strip */}
           <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-zinc-900">
-                  Synchronized Two-Block S-Shape Order Replay (Night{" "}
-                  {timeline.metadata.num_nights})
-                </h2>
-                <p className="text-xs text-zinc-500">
-                  Exact same order &amp; fixed {PICKER_SPEED_MPS} m/s S-shape routing policy executed on Static ABC vs. MORPHOSLOT layouts
-                </p>
+              {/* Order Dropdown + Prev/Next */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-zinc-900">Order</span>
+                <button
+                  type="button"
+                  aria-label="Previous order"
+                  disabled={selectedOrderIdx <= 0}
+                  onClick={() => {
+                    setSelectedOrderIdx((i) => Math.max(0, i - 1));
+                    setRacePlaying(false);
+                    setRaceTimeSec(0);
+                  }}
+                  className="p-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <select
+                  aria-label="Select sample order"
+                  value={selectedOrderIdx}
+                  onChange={(e) => {
+                    setSelectedOrderIdx(Number(e.target.value));
+                    setRacePlaying(false);
+                    setRaceTimeSec(0);
+                  }}
+                  className="border border-zinc-200 bg-zinc-50 rounded-md px-2.5 py-1.5 text-xs font-mono font-semibold text-zinc-900 focus:outline-none"
+                >
+                  {timeline.sample_orders.map((ord, idx) => (
+                    <option key={ord.order_id} value={idx}>
+                      {ord.order_id} · {ord.sku_count} SKUs (
+                      {ord.distance_saved_m >= 0
+                        ? `-${ord.distance_saved_m.toFixed(0)}m`
+                        : `+${Math.abs(ord.distance_saved_m).toFixed(0)}m`}
+                      )
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  aria-label="Next order"
+                  disabled={selectedOrderIdx >= timeline.sample_orders.length - 1}
+                  onClick={() => {
+                    setSelectedOrderIdx((i) =>
+                      Math.min(timeline.sample_orders.length - 1, i + 1)
+                    );
+                    setRacePlaying(false);
+                    setRaceTimeSec(0);
+                  }}
+                  className="p-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
 
+              {/* Clean Comparison Summary */}
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span className="text-zinc-500">
+                  Static ABC:{" "}
+                  <strong className="font-mono text-zinc-900">
+                    {activeOrder.static_route.distance_m.toFixed(1)} m
+                  </strong>
+                </span>
+                <span className="text-zinc-300">→</span>
+                <span className="text-zinc-500">
+                  MORPHOSLOT:{" "}
+                  <strong className="font-mono text-teal-800">
+                    {activeOrder.morphoslot_route.distance_m.toFixed(1)} m
+                  </strong>
+                </span>
+                <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 font-mono font-semibold text-teal-800">
+                  {activeOrder.distance_saved_m >= 0
+                    ? `-${activeOrder.distance_saved_m.toFixed(1)} m (-${activeOrder.distance_saved_pct.toFixed(1)}%)`
+                    : `+${Math.abs(activeOrder.distance_saved_m).toFixed(1)} m`}
+                </span>
+              </div>
+
+              {/* Race Transport Controls */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -2137,41 +2237,9 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               </div>
             </div>
 
-            {/* Order Pills */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-[11px] font-medium text-zinc-500 mr-1">
-                Sample Orders:
-              </span>
-              {timeline.sample_orders.map((ord, idx) => {
-                const isSel = idx === selectedOrderIdx;
-                return (
-                  <button
-                    key={ord.order_id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedOrderIdx(idx);
-                      setRacePlaying(false);
-                      setRaceTimeSec(0);
-                    }}
-                    className={`px-2.5 py-1 rounded-md border text-[11px] font-mono transition-colors ${
-                      isSel
-                        ? "bg-zinc-900 text-white border-zinc-900 font-semibold"
-                        : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
-                    }`}
-                  >
-                    {ord.order_id} ({ord.sku_count} SKUs ·{" "}
-                    {ord.distance_saved_m >= 0
-                      ? `-${ord.distance_saved_m.toFixed(0)}m`
-                      : `+${Math.abs(ord.distance_saved_m).toFixed(0)}m`}
-                    )
-                  </button>
-                );
-              })}
-            </div>
-
             {/* Race Progress Scrubber */}
             <div className="flex items-center gap-3 pt-1">
-              <span className="text-[11px] font-mono text-zinc-500 w-16">
+              <span className="text-[11px] font-mono text-zinc-500 w-20">
                 {raceTimeSec.toFixed(0)}s / {raceTotals.maxSec.toFixed(0)}s
               </span>
               <input
@@ -2187,11 +2255,8 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                 }}
                 className="morpho-slider flex-1"
               />
-              <span className="text-xs font-mono font-semibold text-teal-700">
-                Delta:{" "}
-                {activeOrder.distance_saved_m >= 0
-                  ? `-${activeOrder.distance_saved_m.toFixed(1)} m (-${activeOrder.distance_saved_pct.toFixed(1)}%)`
-                  : `+${Math.abs(activeOrder.distance_saved_m).toFixed(1)} m`}
+              <span className="hidden sm:inline text-[11px] text-zinc-400">
+                {PICKER_SPEED_MPS} m/s · Fixed 2-Block S-Shape
               </span>
             </div>
           </section>
@@ -2265,7 +2330,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                     </div>
                   </div>
 
-                  {/* Matte Charcoal S-Shape Route Canvas */}
                   <div className="bg-[#12151B]">
                     <svg
                       viewBox={`0 0 ${SVG_W} ${SVG_H}`}
@@ -2273,7 +2337,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                     >
                       <RaceFloorBackdrop blockedAisles={params.blocked_aisles} />
 
-                      {/* Planned Full S-Shape Dashed Path */}
                       <polyline
                         points={pane.route.waypoints
                           .map(([wx, wy]) => `${sx(wx)},${sy(wy)}`)
@@ -2284,7 +2347,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                         strokeDasharray="4 3"
                       />
 
-                      {/* Walked Active Path */}
                       {picker.completed.length > 1 && (
                         <polyline
                           points={picker.completed
@@ -2298,7 +2360,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                         />
                       )}
 
-                      {/* Dock */}
                       <rect
                         x={sx(50) - 24}
                         y={sy(0) - 8}
@@ -2319,7 +2380,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                         DOCK
                       </text>
 
-                      {/* Order Pick Stops */}
                       {pane.route.stops.map((st) => {
                         const picked = st.cum_dist_ratio <= progress + 1e-4;
                         return (
@@ -2344,7 +2404,6 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                         );
                       })}
 
-                      {/* Animated Picker Position */}
                       <g transform={`translate(${sx(picker.x)}, ${sy(picker.y)})`}>
                         <circle
                           r={9}
@@ -2372,10 +2431,10 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
           <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
               <h3 className="text-xs font-semibold text-zinc-900">
-                Order {activeOrder.order_id} · Slot Assignment Comparison ({activeOrder.relocated_sku_count}/{activeOrder.sku_count} SKUs relocated by MORPHOSLOT)
+                Order {activeOrder.order_id} · Slot Assignment Comparison ({activeOrder.relocated_sku_count}/{activeOrder.sku_count} relocated)
               </h3>
               <span className="text-[11px] text-zinc-500">
-                Simulated deterministic S-shape traversal from aggregate slot assignments (no individual worker tracking).
+                Simulated deterministic S-shape traversal from aggregate slot assignments (no worker tracking).
               </span>
             </div>
             <div className="overflow-x-auto border border-zinc-200 rounded-md">

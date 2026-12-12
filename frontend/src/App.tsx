@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -10,12 +10,8 @@ import {
   Leaf,
   X,
 } from "lucide-react";
-import { DisclosuresTab } from "./components/DisclosuresTab";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { FloorSimulatorTab } from "./components/FloorSimulatorTab";
-import { NatureMilpTab } from "./components/NatureMilpTab";
 import { SidecarTab } from "./components/SidecarTab";
-import { StressLabTab } from "./components/StressLabTab";
 import {
   BenchmarkResponse,
   HealthResponse,
@@ -26,6 +22,27 @@ import {
   ToastMessage,
   UploadedCsvBundle,
 } from "./types";
+
+const FloorSimulatorTab = lazy(() =>
+  import("./components/FloorSimulatorTab").then((m) => ({
+    default: m.FloorSimulatorTab,
+  }))
+);
+const StressLabTab = lazy(() =>
+  import("./components/StressLabTab").then((m) => ({
+    default: m.StressLabTab,
+  }))
+);
+const NatureMilpTab = lazy(() =>
+  import("./components/NatureMilpTab").then((m) => ({
+    default: m.NatureMilpTab,
+  }))
+);
+const DisclosuresTab = lazy(() =>
+  import("./components/DisclosuresTab").then((m) => ({
+    default: m.DisclosuresTab,
+  }))
+);
 
 type TabId = "sidecar" | "simulator" | "stress" | "nature" | "disclosures";
 
@@ -85,6 +102,13 @@ export const DEFAULT_TIMELINE_PARAMS: TimelineSimParams = {
   blocked_aisles: [],
 };
 
+const TabLoadingFallback: React.FC = () => (
+  <div className="space-y-4 animate-pulse">
+    <div className="h-14 rounded-lg bg-white border border-zinc-200" />
+    <div className="h-96 rounded-lg bg-white border border-zinc-200" />
+  </div>
+);
+
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>(() => parseHashTab());
   const [params, setParams] = useState<LiveSimParams>(DEFAULT_PARAMS);
@@ -101,7 +125,7 @@ export const App: React.FC = () => {
   const [timelineError, setTimelineError] = useState<string | null>(null);
 
   const [benchmark, setBenchmark] = useState<BenchmarkResponse | null>(null);
-  const [benchmarkLoading, setBenchmarkLoading] = useState<boolean>(true);
+  const [benchmarkLoading, setBenchmarkLoading] = useState<boolean>(false);
   const [benchmarkError, setBenchmarkError] = useState<string | null>(null);
 
   const [healthStatus, setHealthStatus] = useState<"connecting" | "ok" | "offline">("connecting");
@@ -113,6 +137,9 @@ export const App: React.FC = () => {
 
   const simAbortRef = useRef<AbortController | null>(null);
   const timelineAbortRef = useRef<AbortController | null>(null);
+  const didInitLiveRef = useRef<boolean>(false);
+  const didInitTimelineRef = useRef<boolean>(false);
+  const didInitBenchRef = useRef<boolean>(false);
 
   const notify = useCallback((tone: ToastMessage["tone"], text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -131,9 +158,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const onHashChange = () => {
-      setActiveTab(parseHashTab());
-    };
+    const onHashChange = () => setActiveTab(parseHashTab());
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
@@ -172,39 +197,42 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const runLiveSimulation = useCallback(async (overrideParams?: LiveSimParams) => {
-    const payload = overrideParams ?? params;
-    simAbortRef.current?.abort();
-    const controller = new AbortController();
-    simAbortRef.current = controller;
+  const runLiveSimulation = useCallback(
+    async (overrideParams?: LiveSimParams) => {
+      const payload = overrideParams ?? params;
+      simAbortRef.current?.abort();
+      const controller = new AbortController();
+      simAbortRef.current = controller;
 
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/simulate-live", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        const msg = await res.text();
-        throw new Error(msg || `HTTP ${res.status}`);
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch("/api/simulate-live", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const msg = await res.text();
+          throw new Error(msg || `HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as LiveSimResponse;
+        setSimData(data);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const message = err instanceof Error ? err.message : "Simulation failed";
+        setError(message);
+      } finally {
+        if (simAbortRef.current === controller) {
+          setLoading(false);
+        }
       }
-      const data = (await res.json()) as LiveSimResponse;
-      setSimData(data);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        return;
-      }
-      const message = err instanceof Error ? err.message : "Simulation failed";
-      setError(message);
-    } finally {
-      if (simAbortRef.current === controller) {
-        setLoading(false);
-      }
-    }
-  }, [params]);
+    },
+    [params]
+  );
 
   const handleUploadCsvs = useCallback(
     async (files: UploadedCsvBundle, overrideParams?: LiveSimParams) => {
@@ -247,7 +275,10 @@ export const App: React.FC = () => {
         }
         const data = (await res.json()) as LiveSimResponse;
         setSimData(data);
-        notify("success", `Ingested WMS CSVs (${data.ingestion_summary.valid_order_lines.toLocaleString()} valid lines)`);
+        notify(
+          "success",
+          `Ingested WMS CSVs (${data.ingestion_summary.valid_order_lines.toLocaleString()} valid lines)`
+        );
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -380,6 +411,7 @@ export const App: React.FC = () => {
       move_budget: params.move_budget,
       blocked_aisles: params.blocked_aisles,
     };
+    didInitTimelineRef.current = true;
     setTimelineParams(next);
     switchTab("simulator");
     void runTimelineSimulation(next);
@@ -391,6 +423,7 @@ export const App: React.FC = () => {
         ...DEFAULT_PARAMS,
         ...partial,
       };
+      didInitLiveRef.current = true;
       setUploadedFiles(null);
       setParams(next);
       switchTab("sidecar");
@@ -400,51 +433,53 @@ export const App: React.FC = () => {
     [switchTab, notify, runLiveSimulation]
   );
 
+  // Check health once on mount
   useEffect(() => {
     void checkHealth();
-    void loadBenchmark();
-    void runLiveSimulation(DEFAULT_PARAMS);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [checkHealth]);
 
-  // Auto-load timeline when Floor Simulator tab is opened for the first time
+  // Fetch data lazily and at most once per tab activation
   useEffect(() => {
-    if (
-      activeTab === "simulator" &&
-      !timelineData &&
-      !timelineLoading &&
-      !timelineError &&
-      !timelineAbortRef.current
-    ) {
+    if (activeTab === "sidecar" && !didInitLiveRef.current) {
+      didInitLiveRef.current = true;
+      void runLiveSimulation(params);
+    } else if (activeTab === "simulator" && !didInitTimelineRef.current) {
+      didInitTimelineRef.current = true;
       void runTimelineSimulation(timelineParams);
+    } else if (
+      (activeTab === "stress" || activeTab === "nature" || activeTab === "disclosures") &&
+      !didInitBenchRef.current
+    ) {
+      didInitBenchRef.current = true;
+      void loadBenchmark();
     }
-  }, [activeTab, timelineData, timelineLoading, timelineError, runTimelineSimulation, timelineParams]);
+  }, [activeTab, params, timelineParams, runLiveSimulation, runTimelineSimulation, loadBenchmark]);
 
   const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
     {
       id: "sidecar",
       label: "Live Sidecar",
-      icon: <Layers className="w-4 h-4" />,
+      icon: <Layers className="w-3.5 h-3.5" />,
     },
     {
       id: "simulator",
-      label: "Floor Simulator",
-      icon: <Box className="w-4 h-4" />,
+      label: "Simulator",
+      icon: <Box className="w-3.5 h-3.5" />,
     },
     {
       id: "stress",
-      label: "Benchmark Lab",
-      icon: <BarChart3 className="w-4 h-4" />,
+      label: "Benchmarks",
+      icon: <BarChart3 className="w-3.5 h-3.5" />,
     },
     {
       id: "nature",
-      label: "Physarum & MILP",
-      icon: <Leaf className="w-4 h-4" />,
+      label: "Method & MILP",
+      icon: <Leaf className="w-3.5 h-3.5" />,
     },
     {
       id: "disclosures",
       label: "Disclosures",
-      icon: <FileText className="w-4 h-4" />,
+      icon: <FileText className="w-3.5 h-3.5" />,
     },
   ];
 
@@ -452,55 +487,82 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#F6F7F8] text-zinc-900 flex flex-col">
-      {/* Precision Architectural Top Bar */}
+      {/* Single-Row Architectural Top Bar */}
       <header className="sticky top-0 z-30 bg-white border-b border-zinc-200">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3 pb-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
-          {/* Brand */}
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-md bg-[#111318] flex items-center justify-center shrink-0">
-              <svg
-                viewBox="0 0 28 28"
-                className="w-4 h-4"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path
-                  d="M6 20L14 7L22 20M14 7V22M6 20H22"
-                  stroke="#2DD4BF"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <circle cx="14" cy="7" r="2.3" fill="#FFFFFF" />
-                <circle cx="6" cy="20" r="2.1" fill="#2DD4BF" />
-                <circle cx="22" cy="20" r="2.1" fill="#2DD4BF" />
-              </svg>
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-[15px] font-bold tracking-tight text-zinc-900">
-                  MORPHOSLOT
-                </h1>
-                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200">
-                  Team Fade · NEXUS 2026
-                </span>
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-6 min-h-[56px]">
+          {/* Brand + Inline Navigation */}
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="flex items-center gap-2.5 py-2 shrink-0">
+              <div className="w-7 h-7 rounded-md bg-[#111318] flex items-center justify-center">
+                <svg
+                  viewBox="0 0 28 28"
+                  className="w-4 h-4"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M6 20L14 7L22 20M14 7V22M6 20H22"
+                    stroke="#2DD4BF"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="14" cy="7" r="2.3" fill="#FFFFFF" />
+                  <circle cx="6" cy="20" r="2.1" fill="#2DD4BF" />
+                  <circle cx="22" cy="20" r="2.1" fill="#2DD4BF" />
+                </svg>
               </div>
-              <p className="text-[11px] text-zinc-500">
-                Physarum-Inspired Adaptive Slotting Sidecar · ~8,000 m² · ~4,000 SKUs
-              </p>
+              <span className="text-sm font-bold tracking-tight text-zinc-900">
+                MORPHOSLOT
+              </span>
             </div>
+
+            <span className="hidden lg:block h-5 w-px bg-zinc-200 shrink-0" />
+
+            {/* Desktop Inline Tabs */}
+            <nav
+              aria-label="Primary sections"
+              role="tablist"
+              className="hidden lg:flex items-center gap-1"
+            >
+              {tabs.map((t) => {
+                const isActive = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => switchTab(t.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-4 text-xs font-semibold whitespace-nowrap transition-colors border-b-2 -mb-px ${
+                      isActive
+                        ? "border-teal-700 text-zinc-900"
+                        : "border-transparent text-zinc-500 hover:text-zinc-900"
+                    }`}
+                  >
+                    <span className={isActive ? "text-teal-700" : "text-zinc-400"}>
+                      {t.icon}
+                    </span>
+                    {t.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          {/* Quiet Telemetry & Provenance Pills */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Single Quiet Status Indicator */}
+          <div className="flex items-center py-2 shrink-0">
             <span
-              className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-md border tabular-nums ${
+              title={
                 healthStatus === "ok"
-                  ? "bg-zinc-50 text-zinc-700 border-zinc-200"
-                  : healthStatus === "connecting"
-                  ? "bg-zinc-50 text-zinc-500 border-zinc-200"
-                  : "bg-red-50 text-red-800 border-red-200"
-              }`}
+                  ? `FastAPI engine live (${healthLatencyMs ?? 0}ms) · ${
+                      isCsvActive
+                        ? "Uploaded WMS CSV dataset"
+                        : "Calibrated synthetic ~8,000 m² dataset"
+                    }`
+                  : "Backend status"
+              }
+              className="inline-flex items-center gap-2 text-[11px] font-medium px-2.5 py-1 rounded-md border border-zinc-200 bg-zinc-50 text-zinc-700 tabular-nums"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
@@ -512,110 +574,106 @@ export const App: React.FC = () => {
                 }`}
               />
               {healthStatus === "ok"
-                ? `Engine Live${healthLatencyMs !== null ? ` · ${healthLatencyMs}ms` : ""}`
+                ? `Live · ${isCsvActive ? "WMS CSV" : "Synthetic ~8,000 m²"}`
                 : healthStatus === "connecting"
                 ? "Connecting…"
                 : "API Offline"}
             </span>
-
-            <span className="text-[11px] font-medium px-2.5 py-1 rounded-md border border-zinc-200 bg-zinc-50 text-zinc-700">
-              {isCsvActive
-                ? "Active Input: Uploaded WMS CSVs"
-                : "Calibrated Synthetic Data (~8,000 m²)"}
-            </span>
           </div>
-        </div>
 
-        {/* Navigation Tabs */}
-        <nav
-          aria-label="Primary sections"
-          role="tablist"
-          className="max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto"
-        >
-          {tabs.map((t) => {
-            const isActive = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => switchTab(t.id)}
-                className={`relative inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap transition-colors border-b-2 ${
-                  isActive
-                    ? "border-teal-700 text-zinc-900"
-                    : "border-transparent text-zinc-500 hover:text-zinc-900"
-                }`}
-              >
-                <span className={isActive ? "text-teal-700" : "text-zinc-400"}>
-                  {t.icon}
-                </span>
-                {t.label}
-              </button>
-            );
-          })}
-        </nav>
+          {/* Mobile/Tablet Compact Tab Row */}
+          <nav
+            aria-label="Primary sections mobile"
+            role="tablist"
+            className="flex lg:hidden items-center gap-1 w-full overflow-x-auto border-t border-zinc-100"
+          >
+            {tabs.map((t) => {
+              const isActive = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => switchTab(t.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold whitespace-nowrap transition-colors border-b-2 ${
+                    isActive
+                      ? "border-teal-700 text-zinc-900"
+                      : "border-transparent text-zinc-500 hover:text-zinc-900"
+                  }`}
+                >
+                  <span className={isActive ? "text-teal-700" : "text-zinc-400"}>
+                    {t.icon}
+                  </span>
+                  {t.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
       </header>
 
       {/* Main Workspace */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
+      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6">
         <ErrorBoundary key={activeTab}>
-          {activeTab === "sidecar" && (
-            <SidecarTab
-              simData={simData}
-              params={params}
-              defaultParams={DEFAULT_PARAMS}
-              loading={loading}
-              error={error}
-              uploadedFiles={uploadedFiles}
-              onParamsChange={setParams}
-              onRunSim={runLiveSimulation}
-              onUploadCsvs={handleUploadCsvs}
-              onApplyOverrides={handleApplyOverrides}
-              onToggleBlockedAisle={handleToggleBlockedAisle}
-              onOpenSimulator={handleOpenInSimulator}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === "simulator" && (
-            <FloorSimulatorTab
-              timeline={timelineData}
-              params={timelineParams}
-              loading={timelineLoading}
-              error={timelineError}
-              onParamsChange={setTimelineParams}
-              onRunTimeline={runTimelineSimulation}
-            />
-          )}
-          {activeTab === "stress" && (
-            <StressLabTab
-              benchmark={benchmark}
-              loading={benchmarkLoading}
-              error={benchmarkError}
-              onRetry={() => void loadBenchmark()}
-              onLoadScenario={handleLoadScenario}
-            />
-          )}
-          {activeTab === "nature" && (
-            <NatureMilpTab
-              cachedMilp={benchmark?.milp_verification ?? null}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === "disclosures" && (
-            <DisclosuresTab benchmark={benchmark} />
-          )}
+          <Suspense fallback={<TabLoadingFallback />}>
+            {activeTab === "sidecar" && (
+              <SidecarTab
+                simData={simData}
+                params={params}
+                defaultParams={DEFAULT_PARAMS}
+                loading={loading}
+                error={error}
+                uploadedFiles={uploadedFiles}
+                onParamsChange={setParams}
+                onRunSim={runLiveSimulation}
+                onUploadCsvs={handleUploadCsvs}
+                onApplyOverrides={handleApplyOverrides}
+                onToggleBlockedAisle={handleToggleBlockedAisle}
+                onOpenSimulator={handleOpenInSimulator}
+                onNotify={notify}
+              />
+            )}
+            {activeTab === "simulator" && (
+              <FloorSimulatorTab
+                timeline={timelineData}
+                params={timelineParams}
+                loading={timelineLoading}
+                error={timelineError}
+                onParamsChange={setTimelineParams}
+                onRunTimeline={runTimelineSimulation}
+              />
+            )}
+            {activeTab === "stress" && (
+              <StressLabTab
+                benchmark={benchmark}
+                loading={benchmarkLoading}
+                error={benchmarkError}
+                onRetry={() => void loadBenchmark()}
+                onLoadScenario={handleLoadScenario}
+              />
+            )}
+            {activeTab === "nature" && (
+              <NatureMilpTab
+                cachedMilp={benchmark?.milp_verification ?? null}
+                onNotify={notify}
+              />
+            )}
+            {activeTab === "disclosures" && (
+              <DisclosuresTab benchmark={benchmark} />
+            )}
+          </Suspense>
         </ErrorBoundary>
       </main>
 
       {/* Subtle Footer */}
       <footer className="border-t border-zinc-200 bg-white py-3 px-4 sm:px-6 text-[11px] text-zinc-500">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+        <div className="max-w-[1360px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>
-            MORPHOSLOT · Coupled Physarum Conductance &amp; Deterministic Constrained Slotting · Team Fade
+            MORPHOSLOT · Team Fade · NEXUS 2026
           </span>
           <span className="font-mono text-[10px] text-zinc-400">
-            Zero-worker-tracking · Hard Z_s locks · Fixed S-shape routing
+            Aggregate slot policy · Hard Z_s locks · Fixed S-shape routing
           </span>
         </div>
       </footer>

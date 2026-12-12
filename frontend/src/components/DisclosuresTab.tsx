@@ -40,7 +40,7 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
   const armD = benchmark?.paired_benchmark.arm_summaries.D_MORPHOSLOT;
 
   return (
-    <div className="space-y-5 tabular-nums">
+    <div className="space-y-6 tabular-nums">
       {/* Simulation Ground Rules Banner */}
       <div className="rounded-lg border border-zinc-200 border-l-4 border-l-teal-700 bg-white p-4 flex items-start gap-3 text-xs text-zinc-700 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
         <Info className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />

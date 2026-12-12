@@ -9,6 +9,7 @@ import os
 import threading
 import uuid
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Set, Tuple
@@ -50,10 +51,53 @@ from .physarum import compute_slot_accessibility_costs, solve_physarum_step
 from .schemas import SLOTTING_MOVES_COLUMNS, EdgeState, NodeState, SlottingMove
 from .warehouse_graph import WarehouseModel, build_warehouse_model
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        def _warm() -> None:
+            try:
+                _get_cached_synthetic_scenario(
+                    seed=42,
+                    num_skus=4000,
+                    num_nights=20,
+                    seasonal_flip_night=10,
+                    orders_per_night=320,
+                    missing_id_rate=0.03,
+                    demand_multiplier=1.0,
+                    blocked_tuple=(),
+                )
+            except Exception:
+                pass
+            try:
+                _run_timeline_simulation(
+                    seed=42,
+                    num_skus=1200,
+                    num_nights=20,
+                    seasonal_flip_night=10,
+                    orders_per_night=160,
+                    missing_id_rate=0.03,
+                    demand_multiplier=1.0,
+                    move_budget=25,
+                    horizon_nights=7,
+                    move_cost_lambda=4.0,
+                    hysteresis_epsilon=1.5,
+                    mu=0.22,
+                    gamma=1.6,
+                    kappa=0.35,
+                    blocked_tuple=(),
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=_warm, name="morphoslot-prewarm", daemon=True).start()
+    yield
+
+
 app = FastAPI(
     title="MORPHOSLOT API",
     description="Physarum-inspired adaptive slotting sidecar for legacy warehouses",
     version="0.2.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -1110,36 +1154,6 @@ def download_sample_csv(table_name: str, seed: int = 42, num_skus: int = 800) ->
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{table_name}.csv"'},
     )
-
-
-@app.on_event("startup")
-def _schedule_timeline_prewarm() -> None:
-    if "PYTEST_CURRENT_TEST" in os.environ:
-        return
-
-    def _warm() -> None:
-        try:
-            _run_timeline_simulation(
-                seed=42,
-                num_skus=1200,
-                num_nights=20,
-                seasonal_flip_night=10,
-                orders_per_night=160,
-                missing_id_rate=0.03,
-                demand_multiplier=1.0,
-                move_budget=25,
-                horizon_nights=7,
-                move_cost_lambda=4.0,
-                hysteresis_epsilon=1.5,
-                mu=0.22,
-                gamma=1.6,
-                kappa=0.35,
-                blocked_tuple=(),
-            )
-        except Exception:
-            pass
-
-    threading.Thread(target=_warm, name="morphoslot-prewarm", daemon=True).start()
 
 
 # Serve built React frontend when running unified Docker deployment
