@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import json
+import uuid
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Set, Tuple
 
@@ -41,7 +44,7 @@ from .metrics import (
     evaluate_orders_sshape,
 )
 from .physarum import compute_slot_accessibility_costs, solve_physarum_step
-from .schemas import EdgeState, NodeState, SlottingMove
+from .schemas import SLOTTING_MOVES_COLUMNS, EdgeState, NodeState, SlottingMove
 from .warehouse_graph import WarehouseModel, build_warehouse_model
 
 app = FastAPI(
@@ -75,6 +78,8 @@ class _SessionEntry:
         moves: List[SlottingMove],
         blocked_aisles: Tuple[int, ...],
         kpis_before: dict,
+        mean_d_coi: float,
+        move_budget: int,
     ) -> None:
         self.warehouse = warehouse
         self.batch = batch
@@ -85,6 +90,8 @@ class _SessionEntry:
         self.moves = moves
         self.blocked_aisles = blocked_aisles
         self.kpis_before = kpis_before
+        self.mean_d_coi = mean_d_coi
+        self.move_budget = move_budget
 
 
 # Bounded in-memory LRU session store for supervisor override recalculations
@@ -338,6 +345,8 @@ def _run_pipeline_on_batch(
             moves=alloc_res.moves,
             blocked_aisles=blocked_aisles,
             kpis_before=kpis_before,
+            mean_d_coi=mean_d_coi,
+            move_budget=alloc_cfg.move_budget,
         ),
     )
 
@@ -381,6 +390,33 @@ def health() -> dict:
     }
 
 
+@lru_cache(maxsize=8)
+def _get_cached_synthetic_scenario(
+    seed: int,
+    num_skus: int,
+    num_nights: int,
+    seasonal_flip_night: int,
+    orders_per_night: int,
+    missing_id_rate: float,
+    demand_multiplier: float,
+    blocked_tuple: Tuple[int, ...],
+):
+    gen_cfg = GeneratorConfig(
+        num_skus=num_skus,
+        num_nights=num_nights,
+        seasonal_flip_night=seasonal_flip_night,
+        orders_per_night=orders_per_night,
+        missing_id_rate=missing_id_rate,
+        seed=seed,
+    )
+    return generate_synthetic_scenario(
+        gen_cfg=gen_cfg,
+        physarum_cfg=PhysarumConfig(),
+        blocked_aisles=blocked_tuple,
+        demand_multiplier=demand_multiplier,
+    )
+
+
 @app.post("/api/simulate-live")
 def simulate_live(req: LiveSimRequest) -> dict:
     target_n = min(req.target_night, req.num_nights)
@@ -391,25 +427,33 @@ def simulate_live(req: LiveSimRequest) -> dict:
         move_cost_lambda=req.move_cost_lambda,
         hysteresis_epsilon=req.hysteresis_epsilon,
     )
-    gen_cfg = GeneratorConfig(
+    blocked_tuple = tuple(sorted({a for a in req.blocked_aisles if 1 <= a <= 20}))
+    sc = _get_cached_synthetic_scenario(
+        seed=req.seed,
         num_skus=req.num_skus,
         num_nights=req.num_nights,
         seasonal_flip_night=min(req.seasonal_flip_night, req.num_nights - 1),
         orders_per_night=req.orders_per_night,
         missing_id_rate=req.missing_id_rate,
-        seed=req.seed,
-    )
-    blocked_tuple = tuple(sorted({a for a in req.blocked_aisles if 1 <= a <= 20}))
-    sc = generate_synthetic_scenario(
-        gen_cfg=gen_cfg,
-        physarum_cfg=phys_cfg,
-        blocked_aisles=blocked_tuple,
         demand_multiplier=req.demand_multiplier,
+        blocked_tuple=blocked_tuple,
     )
-    batch = ingest_wms_tables(sc.sku_master, sc.slot_master, sc.order_lines)
-    sid = f"sim-{req.seed}-{req.num_skus}-{target_n}-{req.move_budget}"
+    # Clone cached graph and mutable DataFrames so repeated solver tweaks never mutate cached state
+    wh = WarehouseModel(
+        graph=copy.deepcopy(sc.warehouse.graph),
+        dock_node=sc.warehouse.dock_node,
+        bay_nodes=list(sc.warehouse.bay_nodes),
+        node_order=list(sc.warehouse.node_order),
+        slots_df=sc.slot_master.copy(),
+        family_blocks=sc.warehouse.family_blocks,
+        layout=sc.warehouse.layout,
+    )
+    batch = ingest_wms_tables(
+        sc.sku_master.copy(), sc.slot_master.copy(), sc.order_lines.copy()
+    )
+    sid = f"sim-{uuid.uuid4().hex[:12]}"
     return _run_pipeline_on_batch(
-        wh=sc.warehouse,
+        wh=wh,
         batch=batch,
         eval_orders=sc.clean_order_lines,
         target_night=target_n,
@@ -430,12 +474,43 @@ async def upload_csv(
     order_lines: UploadFile = File(...),
     target_night: int = Form(1),
     move_budget: int = Form(25),
+    move_cadence: str = Form("daily"),
     horizon_nights: int = Form(7),
+    move_cost_lambda: float = Form(4.0),
+    hysteresis_epsilon: float = Form(1.5),
     mu: float = Form(0.22),
     gamma: float = Form(1.6),
     kappa: float = Form(0.35),
     blocked_aisles: str = Form(""),
+    promo_family_multipliers: str = Form("{}"),
 ) -> dict:
+    if move_cadence not in ("daily", "twice_weekly", "weekly"):
+        raise HTTPException(
+            status_code=400,
+            detail="move_cadence must be one of: daily, twice_weekly, weekly.",
+        )
+
+    try:
+        parsed_promos_raw = json.loads(promo_family_multipliers or "{}")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid promo_family_multipliers JSON: {exc}",
+        ) from exc
+    if not isinstance(parsed_promos_raw, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="promo_family_multipliers must be a JSON object mapping family_id to multiplier.",
+        )
+    parsed_promos: Dict[str, float] = {}
+    for k, v in parsed_promos_raw.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Promo multiplier for {k} must be a number.",
+            )
+        parsed_promos[str(k)] = float(v)
+
     sku_bytes = await sku_master.read()
     slot_bytes = await slot_master.read()
     order_bytes = await order_lines.read()
@@ -448,16 +523,31 @@ async def upload_csv(
         raise HTTPException(status_code=400, detail=f"CSV parse failed: {exc}") from exc
 
     blocked_tuple = tuple(
-        int(x.strip()) for x in blocked_aisles.split(",") if x.strip().isdigit()
+        sorted({int(x.strip()) for x in blocked_aisles.split(",") if x.strip().isdigit() and 1 <= int(x.strip()) <= 20})
     )
     phys_cfg = PhysarumConfig(mu=mu, gamma=gamma, kappa=kappa)
-    alloc_cfg = AllocatorConfig(horizon_nights=horizon_nights, move_budget=move_budget)
+    alloc_cfg = AllocatorConfig(
+        horizon_nights=horizon_nights,
+        move_budget=move_budget,
+        move_cost_lambda=move_cost_lambda,
+        hysteresis_epsilon=hysteresis_epsilon,
+    )
 
     wh = build_warehouse_model(
         layout=WarehouseLayoutConfig(),
         physarum=phys_cfg,
         blocked_aisles=blocked_tuple,
     )
+    valid_bays = set(wh.bay_nodes)
+    uploaded_bays = set(batch.slot_master["bay_node_id"].astype(str).tolist())
+    unknown_bays = sorted(uploaded_bays - valid_bays)
+    if unknown_bays:
+        sample = ", ".join(unknown_bays[:5])
+        raise HTTPException(
+            status_code=400,
+            detail=f"slot_master.csv contains unknown bay_node_id values: {sample}",
+        )
+
     # Align warehouse slots with uploaded slot_master
     wh.slots_df = batch.slot_master.copy()
 
@@ -476,8 +566,9 @@ async def upload_csv(
         phys_cfg=phys_cfg,
         alloc_cfg=alloc_cfg,
         blocked_aisles=blocked_tuple,
-        promo_multipliers={},
-        session_id=f"upload-{chosen_night}-{move_budget}",
+        promo_multipliers=parsed_promos,
+        move_cadence=move_cadence,
+        session_id=f"upload-{uuid.uuid4().hex[:12]}",
         data_label="USER_UPLOADED_CSV",
     )
 
@@ -507,7 +598,11 @@ def apply_overrides(req: OverrideRequest) -> dict:
         entry.batch.sku_master, updated_slots, entry.slot_costs, entry.sku_demand_eff
     )
     moves_used = sum(m.moves_consumed for m in updated_moves if m.approved)
-    moves_df = pd.DataFrame([m.model_dump() for m in updated_moves])
+    moves_df = (
+        pd.DataFrame([m.model_dump() for m in updated_moves])
+        if updated_moves
+        else pd.DataFrame(columns=SLOTTING_MOVES_COLUMNS)
+    )
     before_d = entry.kpis_before["mean_pick_distance_m"]
 
     return {
@@ -520,9 +615,13 @@ def apply_overrides(req: OverrideRequest) -> dict:
             "aisle_traffic_gini": gini,
             "perishable_golden_share_pct": perish,
             "moves_used": moves_used,
+            "budget_compliance": moves_used <= entry.move_budget,
             "zone_violations": viol,
             "distance_reduction_vs_before_pct": round(
                 100.0 * (before_d - mean_d) / max(before_d, 1e-9), 2
+            ),
+            "distance_reduction_vs_coi_pct": round(
+                100.0 * (entry.mean_d_coi - mean_d) / max(entry.mean_d_coi, 1e-9), 2
             ),
         },
     }

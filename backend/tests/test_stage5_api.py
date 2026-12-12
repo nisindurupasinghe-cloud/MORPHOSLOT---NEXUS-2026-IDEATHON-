@@ -47,6 +47,7 @@ def test_simulate_live_and_supervisor_overrides() -> None:
     assert len(data["moves"]) > 0
 
     first_seq = data["moves"][0]["move_seq"]
+    orig_moves_used = data["kpis_after"]["moves_used"]
     r_ovr = client.post(
         "/api/apply-overrides",
         json={"session_id": data["session_id"], "rejected_move_seqs": [first_seq]},
@@ -55,6 +56,18 @@ def test_simulate_live_and_supervisor_overrides() -> None:
     ovr = r_ovr.json()
     assert ovr["moves"][0]["approved"] is False
     assert ovr["kpis_after"]["zone_violations"] == 0
+    assert "distance_reduction_vs_coi_pct" in ovr["kpis_after"]
+    assert ovr["kpis_after"]["budget_compliance"] is True
+
+    # Re-approving all moves restores approved=True and original moves_used
+    r_reapprove = client.post(
+        "/api/apply-overrides",
+        json={"session_id": data["session_id"], "rejected_move_seqs": []},
+    )
+    assert r_reapprove.status_code == 200
+    reapp = r_reapprove.json()
+    assert reapp["moves"][0]["approved"] is True
+    assert reapp["kpis_after"]["moves_used"] == orig_moves_used
 
 
 def test_sample_csv_download_and_multipart_upload() -> None:
@@ -69,13 +82,19 @@ def test_sample_csv_download_and_multipart_upload() -> None:
             "slot_master": ("slot_master.csv", slot_csv.encode("utf-8"), "text/csv"),
             "order_lines": ("order_lines.csv", order_csv.encode("utf-8"), "text/csv"),
         },
-        data={"target_night": "10", "move_budget": "15"},
+        data={
+            "target_night": "10",
+            "move_budget": "15",
+            "move_cadence": "weekly",
+            "promo_family_multipliers": '{"F06": 2.0}',
+        },
     )
     assert r_up.status_code == 200
     up = r_up.json()
     assert up["data_source"] == "USER_UPLOADED_CSV"
     assert up["ingestion_summary"]["quarantined_rows"] > 0
     assert up["kpis_after"]["zone_violations"] == 0
+    assert up["kpis_after"]["move_cadence"] == "weekly"
 
 
 def test_live_milp_verify_endpoint() -> None:

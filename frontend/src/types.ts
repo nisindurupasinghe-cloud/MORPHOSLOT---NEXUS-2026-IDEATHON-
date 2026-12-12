@@ -133,6 +133,26 @@ export interface ArmSummary {
   total_zone_violations: number;
   max_flow_conservation_error: number;
   median_runtime_ms: number;
+  seed_distances?: number[];
+}
+
+export interface HealthResponse {
+  status: string;
+  service: string;
+  benchmark_cached: boolean;
+  simulation_disclaimer: string;
+}
+
+export interface UploadedCsvBundle {
+  sku: File;
+  slot: File;
+  orders: File;
+}
+
+export interface ToastMessage {
+  id: string;
+  tone: "success" | "info" | "error";
+  text: string;
 }
 
 export interface WilcoxonResult {
