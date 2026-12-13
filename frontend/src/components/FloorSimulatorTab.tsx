@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CartesianGrid,
   Legend,
@@ -16,8 +16,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  HelpCircle,
   Layers,
-  MapPin,
   Pause,
   Play,
   RefreshCw,
@@ -27,13 +27,27 @@ import {
   X,
 } from "lucide-react";
 import {
-  SlottingMove,
   TimelineFrame,
-  TimelineLayoutEdge,
   TimelineLayoutNode,
   TimelineSimParams,
   TimelineSimResponse,
 } from "../types";
+import {
+  BayInspectorPanel,
+  InspectorTabMode,
+} from "./simulator/BayInspectorPanel";
+import { OrderRaceCanvas } from "./simulator/OrderRaceCanvas";
+import {
+  DEFAULT_PICKER_SPEED_MPS,
+  buildNightStory,
+  describeAisleBalance,
+} from "./simulator/simUtils";
+import {
+  FloorViewMode,
+  Layer2DMetric,
+  LayoutCompareMode,
+  WarehouseFloorCanvas,
+} from "./simulator/WarehouseFloorCanvas";
 
 interface FloorSimulatorTabProps {
   timeline: TimelineSimResponse | null;
@@ -45,1130 +59,213 @@ interface FloorSimulatorTabProps {
 }
 
 type SimMode = "timelapse" | "race";
-type FloorView = "2d" | "25d";
-type Layer2D = "cost" | "conductivity" | "load";
-type InspectorTab = "rack" | "moves";
+type ChartMetricMode = "walk" | "perishable";
 
-const PICKER_SPEED_MPS = 1.4;
-
-const PAD_X = 52;
-const PAD_TOP = 38;
-const PAD_BOTTOM = 36;
-const SCALE_X = 8.4;
-const SCALE_Y = 4.9;
-const SVG_W = 100 * SCALE_X + PAD_X * 2;
-const SVG_H = 80 * SCALE_Y + PAD_TOP + PAD_BOTTOM;
-const sx = (x: number) => PAD_X + x * SCALE_X;
-const sy = (y: number) => PAD_TOP + (80 - y) * SCALE_Y;
-
-const PERCEPTUAL_STOPS: [number, [number, number, number]][] = [
-  [0.0, [153, 246, 228]],
-  [0.35, [20, 184, 166]],
-  [0.7, [100, 116, 139]],
-  [1.0, [184, 107, 82]],
-];
-
-function interpolateRamp(tRaw: number): string {
-  const t = Math.max(0, Math.min(1, tRaw));
-  for (let i = 0; i < PERCEPTUAL_STOPS.length - 1; i++) {
-    const [t0, c0] = PERCEPTUAL_STOPS[i];
-    const [t1, c1] = PERCEPTUAL_STOPS[i + 1];
-    if (t >= t0 && t <= t1) {
-      const f = (t - t0) / Math.max(t1 - t0, 1e-6);
-      const r = Math.round(c0[0] + f * (c1[0] - c0[0]));
-      const g = Math.round(c0[1] + f * (c1[1] - c0[1]));
-      const b = Math.round(c0[2] + f * (c1[2] - c0[2]));
-      return `rgb(${r}, ${g}, ${b})`;
-    }
-  }
-  return "rgb(184, 107, 82)";
-}
-
-function slotIdToBayNode(slotId: string): string {
-  const parts = slotId.split("-");
-  if (parts.length < 2) return "";
-  return `B_${parts[0].replace(/^A/, "")}_${parts[1]}`;
-}
-
-function slotIdToLevel(slotId: string): "G" | "M" | "H" | "" {
-  const parts = slotId.split("-");
-  if (parts.length < 4) return "";
-  const ch = parts[3].charAt(0);
-  if (ch === "G" || ch === "M" || ch === "H") return ch;
-  return "";
-}
-
-function orthogonalAisleWaypoints(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number
-): [number, number][] {
-  if (Math.abs(x1 - x2) < 0.5) {
-    return [
-      [x1, y1],
-      [x2, y2],
-    ];
-  }
-  const crossYs = [0, 40, 80];
-  let bestCy = 0;
-  let bestDist = Infinity;
-  for (const cy of crossYs) {
-    const d = Math.abs(y1 - cy) + Math.abs(y2 - cy);
-    if (d < bestDist) {
-      bestDist = d;
-      bestCy = cy;
-    }
-  }
-  return [
-    [x1, y1],
-    [x1, bestCy],
-    [x2, bestCy],
-    [x2, y2],
-  ];
-}
-
-function samplePolylineAt(
-  waypoints: [number, number][],
-  progressRaw: number
-): { x: number; y: number; completed: [number, number][] } {
-  if (waypoints.length === 0) return { x: 50, y: 0, completed: [] };
-  if (waypoints.length === 1) {
-    return { x: waypoints[0][0], y: waypoints[0][1], completed: [waypoints[0]] };
-  }
-  const p = Math.max(0, Math.min(1, progressRaw));
-  const segLens: number[] = [];
-  let total = 0;
-  for (let i = 1; i < waypoints.length; i++) {
-    const l = Math.hypot(
-      waypoints[i][0] - waypoints[i - 1][0],
-      waypoints[i][1] - waypoints[i - 1][1]
-    );
-    segLens.push(l);
-    total += l;
-  }
-  if (total < 1e-6) {
-    return { x: waypoints[0][0], y: waypoints[0][1], completed: [waypoints[0]] };
-  }
-  const targetDist = p * total;
-  let acc = 0;
-  const completed: [number, number][] = [waypoints[0]];
-  for (let i = 0; i < segLens.length; i++) {
-    const seg = segLens[i];
-    if (acc + seg >= targetDist) {
-      const f = seg > 1e-6 ? (targetDist - acc) / seg : 0;
-      const x = waypoints[i][0] + f * (waypoints[i + 1][0] - waypoints[i][0]);
-      const y = waypoints[i][1] + f * (waypoints[i + 1][1] - waypoints[i][1]);
-      completed.push([x, y]);
-      return { x, y, completed };
-    }
-    acc += seg;
-    completed.push(waypoints[i + 1]);
-  }
-  const last = waypoints[waypoints.length - 1];
-  return { x: last[0], y: last[1], completed: waypoints };
-}
-
-function isoProject(x: number, y: number, z = 0): [number, number] {
-  const u = x - 50;
-  const v = y - 40;
-  const ix = 480 + u * 5.2 + v * 3.05;
-  const iy = 296 - v * 2.75 + u * 1.3 - z;
-  return [ix, iy];
-}
-
-function isoBoxFaces(
-  cx: number,
-  cy: number,
-  hw: number,
-  hd: number,
-  z0: number,
-  z1: number
-): { top: string; left: string; right: string } {
-  const tA = isoProject(cx - hw, cy + hd, z1);
-  const tB = isoProject(cx + hw, cy + hd, z1);
-  const tC = isoProject(cx + hw, cy - hd, z1);
-  const tD = isoProject(cx - hw, cy - hd, z1);
-
-  const bA = isoProject(cx - hw, cy + hd, z0);
-  const bC = isoProject(cx + hw, cy - hd, z0);
-  const bD = isoProject(cx - hw, cy - hd, z0);
-
-  const pts = (arr: [number, number][]) =>
-    arr.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" ");
-
-  return {
-    top: pts([tA, tB, tC, tD]),
-    left: pts([tA, tD, bD, bA]),
-    right: pts([tD, tC, bC, bD]),
-  };
-}
-
-function tierColor(
-  hot: number,
-  maxHot: number,
-  zoneType: string | null,
-  isSelected: boolean
-): { top: string; left: string; right: string; stroke: string } {
-  const norm = Math.max(0, Math.min(1, hot / Math.max(maxHot, 1)));
-  if (isSelected) {
-    return {
-      top: "#5EEAD4",
-      left: "#0F766E",
-      right: "#115E59",
-      stroke: "#FFFFFF",
-    };
-  }
-  if (norm > 0.35) {
-    const f = Math.min(1, (norm - 0.35) / 0.65);
-    const l = Math.round(42 + f * 30);
-    return {
-      top: `hsl(173, 55%, ${Math.min(58, l + 10)}%)`,
-      left: `hsl(173, 52%, ${l}%)`,
-      right: `hsl(173, 52%, ${Math.max(20, l - 10)}%)`,
-      stroke: "rgba(255,255,255,0.18)",
-    };
-  }
-  if (zoneType === "CHILLED") {
-    return {
-      top: "#3A4E5C",
-      left: "#293844",
-      right: "#1E2A34",
-      stroke: "rgba(148, 197, 219, 0.22)",
-    };
-  }
-  if (zoneType === "AMBIENT_HEAVY") {
-    return {
-      top: "#4B453C",
-      left: "#38332C",
-      right: "#2A2621",
-      stroke: "rgba(217, 179, 130, 0.2)",
-    };
-  }
-  return {
-    top: "#3B424E",
-    left: "#2B313B",
-    right: "#20252D",
-    stroke: "rgba(255,255,255,0.12)",
-  };
-}
-
-/* ============================================================================
-   ZERO-RERENDER ANIMATED FORKLIFT MARKER
-   ============================================================================ */
-interface AnimatedForkliftMarkerProps {
-  approvedMoves: SlottingMove[];
-  focusedMoveSeq: number | null;
-  nodeById: Map<string, TimelineLayoutNode>;
-  isIso: boolean;
-}
-
-const AnimatedForkliftMarker: React.FC<AnimatedForkliftMarkerProps> = React.memo(
-  ({ approvedMoves, focusedMoveSeq, nodeById, isIso }) => {
-    const groupRef = useRef<SVGGElement | null>(null);
-    const labelRef = useRef<SVGTextElement | null>(null);
-
-    const preparedMoves = useMemo(() => {
-      const list =
-        focusedMoveSeq !== null
-          ? approvedMoves.filter((m) => m.move_seq === focusedMoveSeq)
-          : approvedMoves;
-      const source = list.length > 0 ? list : approvedMoves;
-      return source
-        .map((m) => {
-          const fn = nodeById.get(slotIdToBayNode(m.from_slot_id));
-          const tn = nodeById.get(slotIdToBayNode(m.to_slot_id));
-          if (!fn || !tn) return null;
-          return {
-            skuId: m.sku_id,
-            waypoints: orthogonalAisleWaypoints(fn.x_m, fn.y_m, tn.x_m, tn.y_m),
-          };
-        })
-        .filter((x): x is { skuId: string; waypoints: [number, number][] } => x !== null);
-    }, [approvedMoves, focusedMoveSeq, nodeById]);
-
-    useEffect(() => {
-      if (preparedMoves.length === 0) return;
-      let raf = 0;
-      let phase = 0;
-      let last = performance.now();
-
-      const updateDom = (p: number) => {
-        const len = preparedMoves.length;
-        if (len === 0) return;
-        const pNorm = Number.isFinite(p) ? ((p % 1) + 1) % 1 : 0;
-        const idx = Math.min(len - 1, Math.max(0, Math.floor(pNorm * len)));
-        const localP = (pNorm * len) % 1;
-        const item = preparedMoves[idx];
-        if (!item) return;
-        const pos = samplePolylineAt(item.waypoints, localP);
-        const [px, py] = isIso ? isoProject(pos.x, pos.y, 4) : [sx(pos.x), sy(pos.y)];
-        if (groupRef.current) {
-          groupRef.current.setAttribute(
-            "transform",
-            `translate(${px.toFixed(1)}, ${py.toFixed(1)})`
-          );
-        }
-        if (labelRef.current && labelRef.current.textContent !== item.skuId) {
-          labelRef.current.textContent = item.skuId;
-        }
-      };
-
-      updateDom(0);
-
-      const tick = (now: number) => {
-        const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
-        last = now;
-        phase = (phase + dt * 0.22) % 1;
-        updateDom(phase);
-        raf = requestAnimationFrame(tick);
-      };
-
-      raf = requestAnimationFrame(tick);
-      return () => cancelAnimationFrame(raf);
-    }, [preparedMoves, isIso]);
-
-    if (preparedMoves.length === 0) return null;
-
-    return (
-      <g ref={groupRef} pointerEvents="none">
-        <circle r={isIso ? 7 : 8} fill="rgba(217, 119, 6, 0.24)" />
-        {isIso ? (
-          <circle r={3.8} fill="#D97706" stroke="#FFFFFF" strokeWidth={1.1} />
-        ) : (
-          <rect
-            x={-5}
-            y={-4}
-            width={10}
-            height={8}
-            rx={1.5}
-            fill="#D97706"
-            stroke="#FFFFFF"
-            strokeWidth={1.1}
-          />
-        )}
-        <text
-          ref={labelRef}
-          y={-9}
-          textAnchor="middle"
-          fill="#FDE68A"
-          className="text-[7.5px] font-mono font-bold"
-        >
-          {preparedMoves[0].skuId}
-        </text>
-      </g>
-    );
-  }
-);
-
-/* ============================================================================
-   MEMOIZED 2D BLUEPRINT LAYER (PRECOMPUTED EDGE GEOMETRY)
-   ============================================================================ */
-interface BlueprintFloorLayerProps {
-  nodes: TimelineLayoutNode[];
-  edges: TimelineLayoutEdge[];
-  nodeById: Map<string, TimelineLayoutNode>;
-  bayIndex: Map<string, number>;
-  currentFrame: TimelineFrame;
-  layer2D: Layer2D;
-  metricRange: { min: number; max: number; maxHot: number };
-  blockedAisles: number[];
-  selectedBayId: string;
-  animateMoves: boolean;
-  approvedMoves: SlottingMove[];
-  focusedMoveSeq: number | null;
-  onToggleAisleBlock: (aisleNum: number) => void;
-  onSelectBay: (bayId: string) => void;
-  onHoverBay: (bayId: string | null, ev?: React.MouseEvent<SVGElement>) => void;
-}
-
-const BlueprintFloorLayer: React.FC<BlueprintFloorLayerProps> = React.memo(
-  ({
-    nodes,
-    edges,
-    nodeById,
-    bayIndex,
-    currentFrame,
-    layer2D,
-    metricRange,
-    blockedAisles,
-    selectedBayId,
-    animateMoves,
-    approvedMoves,
-    focusedMoveSeq,
-    onToggleAisleBlock,
-    onSelectBay,
-    onHoverBay,
-  }) => {
-    const precomputedEdges = useMemo(
-      () =>
-        edges.map((e, idx) => {
-          const u = nodeById.get(e.source);
-          const v = nodeById.get(e.target);
-          if (!u || !v) return null;
-          return {
-            idx,
-            x1: sx(u.x_m),
-            y1: sy(u.y_m),
-            x2: sx(v.x_m),
-            y2: sy(v.y_m),
-            capacity: Math.max(e.capacity, 1),
-            blocked: e.blocked,
-          };
-        }),
-      [edges, nodeById]
-    );
-
-    return (
-      <svg
-        viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-        className="w-full min-w-[720px] h-auto select-none block"
-      >
-        <defs>
-          <pattern
-            id="simCadGrid"
-            width={SCALE_X * 5}
-            height={SCALE_Y * 5}
-            patternUnits="userSpaceOnUse"
-          >
-            <path
-              d={`M ${SCALE_X * 5} 0 L 0 0 0 ${SCALE_Y * 5}`}
-              fill="none"
-              stroke="rgba(255,255,255,0.045)"
-              strokeWidth="0.8"
-            />
-          </pattern>
-          <marker
-            id="sim-move-arrow"
-            viewBox="0 0 10 10"
-            refX="8"
-            refY="5"
-            markerWidth="5"
-            markerHeight="5"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#E4E4E7" />
-          </marker>
-        </defs>
-
-        <rect x={0} y={0} width={SVG_W} height={SVG_H} fill="url(#simCadGrid)" />
-
-        {[
-          {
-            label: "CHILLED ZONE (A01–A04 · Zs LOCKED)",
-            x0: 0,
-            w: 20,
-            stroke: "rgba(148, 197, 219, 0.25)",
-            text: "#93C5FD",
-          },
-          {
-            label: "AMBIENT STANDARD (A05–A16)",
-            x0: 20,
-            w: 60,
-            stroke: "rgba(255, 255, 255, 0.10)",
-            text: "#A1A1AA",
-          },
-          {
-            label: "AMBIENT HEAVY (A17–A20)",
-            x0: 80,
-            w: 20,
-            stroke: "rgba(217, 179, 130, 0.24)",
-            text: "#D6B48A",
-          },
-        ].map((z) => (
-          <g key={z.label}>
-            <rect
-              x={sx(z.x0)}
-              y={sy(80)}
-              width={z.w * SCALE_X}
-              height={80 * SCALE_Y}
-              fill="none"
-              stroke={z.stroke}
-              strokeDasharray="4 4"
-              strokeWidth={1}
-              rx={2}
-            />
-            <text
-              x={sx(z.x0 + z.w / 2)}
-              y={sy(80) - 22}
-              textAnchor="middle"
-              fill={z.text}
-              className="text-[9.5px] font-medium tracking-wider"
-            >
-              {z.label}
-            </text>
-          </g>
-        ))}
-
-        {Array.from({ length: 20 }, (_, i) => {
-          const aNum = i + 1;
-          const x = 5.0 * (i + 0.5);
-          const isBlk = blockedAisles.includes(aNum);
-          return (
-            <g
-              key={aNum}
-              className="cursor-pointer"
-              onClick={() => onToggleAisleBlock(aNum)}
-            >
-              <rect
-                x={sx(x) - 13}
-                y={sy(80) - 15}
-                width={26}
-                height={13}
-                rx={2}
-                fill={isBlk ? "rgba(224, 82, 82, 0.2)" : "rgba(255,255,255,0.04)"}
-                stroke={isBlk ? "#E05252" : "rgba(255,255,255,0.14)"}
-                strokeWidth={0.8}
-              />
-              <text
-                x={sx(x)}
-                y={sy(80) - 6}
-                textAnchor="middle"
-                fill={isBlk ? "#FCA5A5" : "#A1A1AA"}
-                className="text-[8px] font-mono font-semibold"
-              >
-                A{String(aNum).padStart(2, "0")}
-              </text>
-            </g>
-          );
-        })}
-
-        {precomputedEdges.map((pe) => {
-          if (!pe) return null;
-          const cond = currentFrame.edge_conductivities[pe.idx] ?? 1.0;
-          const flux = Math.abs(currentFrame.edge_fluxes[pe.idx] ?? 0);
-          const dNorm = Math.max(0.15, Math.min(2.5, cond));
-          const loadRatio = flux / pe.capacity;
-          const strokeW = pe.blocked ? 2.0 : 0.9 + dNorm * 2.0;
-          const strokeColor = pe.blocked
-            ? "#E05252"
-            : loadRatio > 0.85
-            ? "#D97706"
-            : dNorm > 1.25
-            ? "#2DD4BF"
-            : layer2D === "conductivity" && dNorm > 1.05
-            ? "#5EEAD4"
-            : "#3F4756";
-
-          return (
-            <line
-              key={pe.idx}
-              x1={pe.x1}
-              y1={pe.y1}
-              x2={pe.x2}
-              y2={pe.y2}
-              stroke={strokeColor}
-              strokeWidth={strokeW}
-              strokeOpacity={pe.blocked ? 0.9 : 0.85}
-              strokeDasharray={pe.blocked ? "4 3" : undefined}
-              style={{
-                transition: "stroke-width 280ms ease, stroke 280ms ease",
-              }}
-            />
-          );
-        })}
-
-        {animateMoves &&
-          approvedMoves.map((m) => {
-            const fn = nodeById.get(slotIdToBayNode(m.from_slot_id));
-            const tn = nodeById.get(slotIdToBayNode(m.to_slot_id));
-            if (!fn || !tn) return null;
-            const isFocused = focusedMoveSeq === m.move_seq;
-            if (fn.node_id === tn.node_id) {
-              return (
-                <circle
-                  key={m.move_seq}
-                  cx={sx(fn.x_m)}
-                  cy={sy(fn.y_m)}
-                  r={isFocused ? 9 : 7}
-                  fill="none"
-                  stroke="#E4E4E7"
-                  strokeWidth={isFocused ? 1.8 : 1.1}
-                  strokeDasharray="3 2"
-                />
-              );
-            }
-            const x1 = sx(fn.x_m);
-            const y1 = sy(fn.y_m);
-            const x2 = sx(tn.x_m);
-            const y2 = sy(tn.y_m);
-            const mx = (x1 + x2) / 2;
-            const my = (y1 + y2) / 2 - 18;
-            return (
-              <path
-                key={m.move_seq}
-                d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
-                fill="none"
-                stroke={isFocused ? "#FFFFFF" : "rgba(228, 228, 231, 0.35)"}
-                strokeWidth={isFocused ? 2.2 : 1.1}
-                strokeDasharray={isFocused ? undefined : "4 3"}
-                markerEnd="url(#sim-move-arrow)"
-              />
-            );
-          })}
-
-        {nodes.map((n) => {
-          if (n.kind === "intersection") {
-            return (
-              <circle
-                key={n.node_id}
-                cx={sx(n.x_m)}
-                cy={sy(n.y_m)}
-                r={1.7}
-                fill="#52525B"
-              />
-            );
-          }
-          if (n.kind === "dock") {
-            return (
-              <g key={n.node_id}>
-                <rect
-                  x={sx(n.x_m) - 34}
-                  y={sy(n.y_m) - 9}
-                  width={68}
-                  height={18}
-                  rx={3}
-                  fill="#181C24"
-                  stroke="#2DD4BF"
-                  strokeWidth={1.3}
-                />
-                <text
-                  x={sx(n.x_m)}
-                  y={sy(n.y_m) + 3}
-                  textAnchor="middle"
-                  fill="#F4F4F5"
-                  className="text-[8.5px] font-mono font-bold"
-                >
-                  DOCK (p=0)
-                </text>
-              </g>
-            );
-          }
-
-          const bIdx = bayIndex.get(n.node_id) ?? 0;
-          const val =
-            layer2D === "load"
-              ? currentFrame.bay_loads[bIdx] ?? 0
-              : currentFrame.bay_costs[bIdx] ?? 0;
-          const span = Math.max(metricRange.max - metricRange.min, 1e-6);
-          const color = interpolateRamp((val - metricRange.min) / span);
-          const isSel = selectedBayId === n.node_id;
-
-          return (
-            <circle
-              key={n.node_id}
-              cx={sx(n.x_m)}
-              cy={sy(n.y_m)}
-              r={isSel ? 6.2 : 4.0}
-              fill={color}
-              stroke={isSel ? "#FFFFFF" : "#12151B"}
-              strokeWidth={isSel ? 2.0 : 1.0}
-              className="cursor-pointer"
-              style={{ transition: "fill 280ms ease" }}
-              onClick={() => onSelectBay(n.node_id)}
-              onMouseMove={(ev) => onHoverBay(n.node_id, ev)}
-            />
-          );
-        })}
-
-        {animateMoves && (
-          <AnimatedForkliftMarker
-            approvedMoves={approvedMoves}
-            focusedMoveSeq={focusedMoveSeq}
-            nodeById={nodeById}
-            isIso={false}
-          />
-        )}
-      </svg>
-    );
-  }
-);
-
-/* ============================================================================
-   MEMOIZED 2.5D ISOMETRIC RACK LAYER (PRECOMPUTED RACK + EDGE GEOMETRY)
-   ============================================================================ */
-interface IsoFloorLayerProps {
-  sortedIsoBays: TimelineLayoutNode[];
-  edges: TimelineLayoutEdge[];
-  nodeById: Map<string, TimelineLayoutNode>;
-  bayIndex: Map<string, number>;
-  currentFrame: TimelineFrame;
-  maxHot: number;
-  blockedAisles: number[];
-  selectedBayId: string;
-  animateMoves: boolean;
-  approvedMoves: SlottingMove[];
-  focusedMoveSeq: number | null;
-  onSelectBay: (bayId: string) => void;
-  onHoverBay: (bayId: string | null, ev?: React.MouseEvent<SVGElement>) => void;
-}
-
-const IsoFloorLayer: React.FC<IsoFloorLayerProps> = React.memo(
-  ({
-    sortedIsoBays,
-    edges,
-    nodeById,
-    bayIndex,
-    currentFrame,
-    maxHot,
-    blockedAisles,
-    selectedBayId,
-    animateMoves,
-    approvedMoves,
-    focusedMoveSeq,
-    onSelectBay,
-    onHoverBay,
-  }) => {
-    const floorGeometry = useMemo(() => {
-      const pts = (arr: [number, number][]) =>
-        arr.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" ");
-      return {
-        slab: pts([
-          isoProject(0, 0, 0),
-          isoProject(100, 0, 0),
-          isoProject(100, 80, 0),
-          isoProject(0, 80, 0),
-        ]),
-        chilled: pts([
-          isoProject(0, 0, 0),
-          isoProject(20, 0, 0),
-          isoProject(20, 80, 0),
-          isoProject(0, 80, 0),
-        ]),
-        heavy: pts([
-          isoProject(80, 0, 0),
-          isoProject(100, 0, 0),
-          isoProject(100, 80, 0),
-          isoProject(80, 80, 0),
-        ]),
-        dockPoly: pts([
-          isoProject(43, -3.5, 0),
-          isoProject(57, -3.5, 0),
-          isoProject(57, 0, 0),
-          isoProject(43, 0, 0),
-        ]),
-        dockLabel: isoProject(50, -5.5, 0),
-        zoneBadges: [
-          {
-            label: "CHILLED · A01–A04",
-            pt: isoProject(10, 84, 34),
-            stroke: "rgba(148, 197, 219, 0.4)",
-            text: "#93C5FD",
-          },
-          {
-            label: "AMBIENT STANDARD · A05–A16",
-            pt: isoProject(50, 84, 34),
-            stroke: "rgba(255, 255, 255, 0.18)",
-            text: "#D4D4D8",
-          },
-          {
-            label: "HEAVY · A17–A20",
-            pt: isoProject(90, 84, 34),
-            stroke: "rgba(217, 179, 130, 0.38)",
-            text: "#D6B48A",
-          },
-        ],
-      };
-    }, []);
-
-    const precomputedIsoEdges = useMemo(
-      () =>
-        edges.map((e, idx) => {
-          const u = nodeById.get(e.source);
-          const v = nodeById.get(e.target);
-          if (!u || !v) return null;
-          const [x1, y1] = isoProject(u.x_m, u.y_m, 0);
-          const [x2, y2] = isoProject(v.x_m, v.y_m, 0);
-          return {
-            idx,
-            x1,
-            y1,
-            x2,
-            y2,
-            capacity: Math.max(e.capacity, 1),
-            blocked: e.blocked,
-          };
-        }),
-      [edges, nodeById]
-    );
-
-    const rackFacesCache = useMemo(() => {
-      const hw = 0.98;
-      const hd = 1.55;
-      return sortedIsoBays.map((n) => {
-        const rackX = n.x_m + 0.85;
-        return {
-          node: n,
-          tierFaces: [
-            isoBoxFaces(rackX, n.y_m, hw, hd, 0.5, 7.6),
-            isoBoxFaces(rackX, n.y_m, hw, hd, 8.6, 15.7),
-            isoBoxFaces(rackX, n.y_m, hw, hd, 16.7, 23.8),
-          ],
-        };
-      });
-    }, [sortedIsoBays]);
-
-    return (
-      <svg
-        viewBox="0 0 960 560"
-        className="w-full min-w-[740px] h-auto select-none block"
-      >
-        <polygon
-          points={floorGeometry.slab}
-          fill="#171B23"
-          stroke="rgba(255,255,255,0.12)"
-          strokeWidth={1}
-        />
-        <polygon
-          points={floorGeometry.chilled}
-          fill="rgba(148, 197, 219, 0.04)"
-          stroke="rgba(148, 197, 219, 0.25)"
-          strokeDasharray="4 3"
-          strokeWidth={0.9}
-        />
-        <polygon
-          points={floorGeometry.heavy}
-          fill="rgba(217, 179, 130, 0.035)"
-          stroke="rgba(217, 179, 130, 0.22)"
-          strokeDasharray="4 3"
-          strokeWidth={0.9}
-        />
-
-        <polygon
-          points={floorGeometry.dockPoly}
-          fill="#1F242E"
-          stroke="#2DD4BF"
-          strokeWidth={1.3}
-        />
-        <text
-          x={floorGeometry.dockLabel[0]}
-          y={floorGeometry.dockLabel[1] + 10}
-          textAnchor="middle"
-          fill="#F4F4F5"
-          className="text-[9.5px] font-mono font-bold"
-        >
-          DISPATCH DOCK (p=0)
-        </text>
-
-        {precomputedIsoEdges.map((pe) => {
-          if (!pe) return null;
-          const cond = currentFrame.edge_conductivities[pe.idx] ?? 1.0;
-          const flux = Math.abs(currentFrame.edge_fluxes[pe.idx] ?? 0);
-          const dNorm = Math.max(0.15, Math.min(2.5, cond));
-          const loadRatio = flux / pe.capacity;
-          const strokeW = pe.blocked ? 1.8 : 0.8 + dNorm * 1.5;
-          const strokeColor = pe.blocked
-            ? "#E05252"
-            : loadRatio > 0.85
-            ? "#D97706"
-            : dNorm > 1.25
-            ? "#2DD4BF"
-            : "#323946";
-
-          return (
-            <line
-              key={pe.idx}
-              x1={pe.x1}
-              y1={pe.y1}
-              x2={pe.x2}
-              y2={pe.y2}
-              stroke={strokeColor}
-              strokeWidth={strokeW}
-              strokeDasharray={pe.blocked ? "4 3" : undefined}
-              style={{
-                transition: "stroke-width 280ms ease, stroke 280ms ease",
-              }}
-            />
-          );
-        })}
-
-        {rackFacesCache.map(({ node: n, tierFaces }) => {
-          const bIdx = bayIndex.get(n.node_id) ?? 0;
-          const hotTriple = currentFrame.bay_level_hot[bIdx] ?? [0, 0, 0];
-          const isSel = selectedBayId === n.node_id;
-          const isBlockedAisle =
-            n.aisle_num !== null && blockedAisles.includes(n.aisle_num);
-
-          return (
-            <g
-              key={n.node_id}
-              className="cursor-pointer"
-              opacity={isBlockedAisle ? 0.55 : 1}
-              onClick={() => onSelectBay(n.node_id)}
-              onMouseMove={(ev) => onHoverBay(n.node_id, ev)}
-            >
-              {tierFaces.map((faces, tIdx) => {
-                const col = tierColor(
-                  hotTriple[tIdx] ?? 0,
-                  maxHot,
-                  n.zone_type,
-                  isSel
-                );
-                return (
-                  <g key={tIdx}>
-                    <polygon
-                      points={faces.left}
-                      fill={col.left}
-                      stroke={col.stroke}
-                      strokeWidth={0.55}
-                    />
-                    <polygon
-                      points={faces.right}
-                      fill={col.right}
-                      stroke={col.stroke}
-                      strokeWidth={0.55}
-                    />
-                    <polygon
-                      points={faces.top}
-                      fill={col.top}
-                      stroke={col.stroke}
-                      strokeWidth={0.55}
-                    />
-                  </g>
-                );
-              })}
-            </g>
-          );
-        })}
-
-        {floorGeometry.zoneBadges.map((zb) => (
-          <g
-            key={zb.label}
-            transform={`translate(${zb.pt[0].toFixed(1)}, ${zb.pt[1].toFixed(1)})`}
-            pointerEvents="none"
-          >
-            <rect
-              x={-72}
-              y={-12}
-              width={144}
-              height={17}
-              rx={3}
-              fill="rgba(18, 21, 27, 0.9)"
-              stroke={zb.stroke}
-              strokeWidth={0.9}
-            />
-            <text
-              y={0}
-              textAnchor="middle"
-              fill={zb.text}
-              className="text-[9px] font-mono font-semibold tracking-wide"
-            >
-              {zb.label}
-            </text>
-          </g>
-        ))}
-
-        {animateMoves &&
-          approvedMoves.map((m) => {
-            const fn = nodeById.get(slotIdToBayNode(m.from_slot_id));
-            const tn = nodeById.get(slotIdToBayNode(m.to_slot_id));
-            if (!fn || !tn) return null;
-            const isFocused = focusedMoveSeq === m.move_seq;
-            const [x1, y1] = isoProject(fn.x_m + 0.85, fn.y_m, 25);
-            const [x2, y2] = isoProject(tn.x_m + 0.85, tn.y_m, 25);
-            if (fn.node_id === tn.node_id) {
-              return (
-                <circle
-                  key={m.move_seq}
-                  cx={x1}
-                  cy={y1}
-                  r={isFocused ? 8 : 5}
-                  fill="none"
-                  stroke="#E4E4E7"
-                  strokeWidth={isFocused ? 1.8 : 1.0}
-                />
-              );
-            }
-            const mx = (x1 + x2) / 2;
-            const my = Math.min(y1, y2) - 24;
-            return (
-              <path
-                key={m.move_seq}
-                d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
-                fill="none"
-                stroke={isFocused ? "#FFFFFF" : "rgba(244, 244, 245, 0.35)"}
-                strokeWidth={isFocused ? 2.0 : 1.0}
-                strokeDasharray={isFocused ? undefined : "3 3"}
-              />
-            );
-          })}
-
-        {animateMoves && (
-          <AnimatedForkliftMarker
-            approvedMoves={approvedMoves}
-            focusedMoveSeq={focusedMoveSeq}
-            nodeById={nodeById}
-            isIso={true}
-          />
-        )}
-      </svg>
-    );
-  }
-);
-
-/* ============================================================================
-   MEMOIZED TRAJECTORY CHART PANEL
-   ============================================================================ */
 interface TrajectoryChartPanelProps {
   trajectorySeries: {
     night: number;
     static_abc: number;
     coi: number;
     morphoslot: number;
+    perish_static: number;
+    perish_morph: number;
   }[];
-  trajectoryDomain: [number, number];
+  chartMetric: ChartMetricMode;
+  onChartMetricChange: (mode: ChartMetricMode) => void;
   numNights: number;
   seasonalFlipNight: number;
   currentNight: number;
+  onSelectNight: (nightNum: number) => void;
 }
 
 const TrajectoryChartPanel: React.FC<TrajectoryChartPanelProps> = React.memo(
   ({
     trajectorySeries,
-    trajectoryDomain,
+    chartMetric,
+    onChartMetricChange,
     numNights,
     seasonalFlipNight,
     currentNight,
-  }) => (
-    <div className="lg:col-span-7 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
-      <div className="mb-2">
-        <h3 className="text-sm font-semibold text-zinc-900">
-          Pick Walk Trajectory (Night 1 → {numNights})
-        </h3>
-        <p className="text-xs text-zinc-500">
-          Mean meters/order across the Night {seasonalFlipNight} seasonal shift
-        </p>
-      </div>
-      <div className="h-64">
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart
-            data={trajectorySeries}
-            margin={{ top: 10, right: 16, left: 0, bottom: 16 }}
-          >
-            <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" />
-            <XAxis
-              dataKey="night"
-              tick={{ fontSize: 11, fill: "#71717A" }}
-              tickFormatter={(v) => `N${v}`}
-            />
-            <YAxis
-              domain={trajectoryDomain}
-              tick={{ fontSize: 11, fill: "#71717A" }}
-              unit=" m"
-              width={52}
-            />
-            <Tooltip
-              formatter={(val: number) => `${val.toFixed(2)} m`}
-              labelFormatter={(l) => `Night ${l}`}
-              contentStyle={{
-                backgroundColor: "#12151B",
-                borderColor: "#27272A",
-                borderRadius: "6px",
-                fontSize: "11px",
-                color: "#F4F4F5",
-              }}
-            />
-            <Legend
-              verticalAlign="top"
-              align="right"
-              height={26}
-              wrapperStyle={{ fontSize: 11 }}
-            />
-            <ReferenceLine
-              x={seasonalFlipNight}
-              stroke="#B45309"
-              strokeDasharray="4 4"
-              label={{
-                value: "Seasonal Flip",
-                position: "insideTopLeft",
-                fill: "#B45309",
-                fontSize: 10,
-              }}
-            />
-            <ReferenceLine x={currentNight} stroke="#18181B" strokeWidth={1.5} />
-            <Line
-              type="monotone"
-              dataKey="static_abc"
-              name="Static ABC"
-              stroke="#A1A1AA"
-              strokeDasharray="4 3"
-              strokeWidth={1.8}
-              dot={false}
-            />
-            <Line
-              type="monotone"
-              dataKey="coi"
-              name="Demand COI"
-              stroke="#52525B"
-              strokeWidth={1.8}
-              dot={false}
-            />
-            <Line
-              type="monotone"
-              dataKey="morphoslot"
-              name="MORPHOSLOT"
-              stroke="#0F766E"
-              strokeWidth={2.5}
-              dot={{ r: 2 }}
-            />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-    </div>
-  )
-);
+    onSelectNight,
+  }) => {
+    const domain = useMemo<[number, number]>(() => {
+      if (trajectorySeries.length === 0) {
+        return chartMetric === "walk" ? [240, 310] : [20, 100];
+      }
+      if (chartMetric === "perishable") {
+        const vals = trajectorySeries.flatMap((d) => [
+          d.perish_static,
+          d.perish_morph,
+        ]);
+        return [
+          Math.max(0, Math.floor(Math.min(...vals) - 5)),
+          Math.min(100, Math.ceil(Math.max(...vals) + 5)),
+        ];
+      }
+      const vals = trajectorySeries.flatMap((d) => [
+        d.static_abc,
+        d.coi,
+        d.morphoslot,
+      ]);
+      return [Math.floor(Math.min(...vals) - 4), Math.ceil(Math.max(...vals) + 4)];
+    }, [trajectorySeries, chartMetric]);
 
-/* ============================================================================
-   MEMOIZED STATIC BACKDROP FOR S-SHAPE PICKER RACE
-   ============================================================================ */
-const RaceFloorBackdrop: React.FC<{ blockedAisles: number[] }> = React.memo(
-  ({ blockedAisles }) => (
-    <>
-      <rect x={0} y={0} width={SVG_W} height={SVG_H} fill="#12151B" />
-      {Array.from({ length: 20 }, (_, i) => {
-        const x = 5.0 * (i + 0.5);
-        const isBlk = blockedAisles.includes(i + 1);
-        return (
-          <g key={i}>
-            <line
-              x1={sx(x)}
-              y1={sy(0)}
-              x2={sx(x)}
-              y2={sy(80)}
-              stroke={isBlk ? "rgba(224,82,82,0.5)" : "rgba(255,255,255,0.08)"}
-              strokeWidth={isBlk ? 1.8 : 1}
-              strokeDasharray={isBlk ? "4 3" : undefined}
-            />
-            <text
-              x={sx(x)}
-              y={sy(80) - 8}
-              textAnchor="middle"
-              fill="#71717A"
-              className="text-[7.5px] font-mono"
+    return (
+      <div className="lg:col-span-7 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 flex flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-900">
+              {chartMetric === "walk"
+                ? `Pick Walk Distance (Night 1 → ${numNights})`
+                : `Perishables in Prime Zone (Night 1 → ${numNights})`}
+            </h3>
+            <p className="text-xs text-zinc-500">
+              Click any night on the chart to jump directly to that frame · Flip at Night{" "}
+              {seasonalFlipNight}
+            </p>
+          </div>
+          <div className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium">
+            <button
+              type="button"
+              onClick={() => onChartMetricChange("walk")}
+              className={`px-2.5 py-1 rounded-[4px] ${
+                chartMetric === "walk"
+                  ? "bg-white text-zinc-900 font-semibold shadow-sm"
+                  : "text-zinc-600"
+              }`}
             >
-              {i + 1}
-            </text>
-          </g>
-        );
-      })}
-      {[0, 40, 80].map((cy) => (
-        <line
-          key={cy}
-          x1={sx(2.5)}
-          y1={sy(cy)}
-          x2={sx(97.5)}
-          y2={sy(cy)}
-          stroke="rgba(255,255,255,0.12)"
-          strokeWidth={1.2}
-        />
-      ))}
-    </>
-  )
+              Walk Distance
+            </button>
+            <button
+              type="button"
+              onClick={() => onChartMetricChange("perishable")}
+              className={`px-2.5 py-1 rounded-[4px] ${
+                chartMetric === "perishable"
+                  ? "bg-white text-zinc-900 font-semibold shadow-sm"
+                  : "text-zinc-600"
+              }`}
+            >
+              Perishable Share
+            </button>
+          </div>
+        </div>
+
+        <div className="h-72 flex-1 min-h-[250px]">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart
+              data={trajectorySeries}
+              margin={{ top: 10, right: 16, left: 0, bottom: 12 }}
+              onClick={(state) => {
+                if (state && state.activeLabel !== undefined) {
+                  const n = Number(state.activeLabel);
+                  if (Number.isFinite(n)) onSelectNight(n);
+                }
+              }}
+              style={{ cursor: "pointer" }}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke="#E4E7EC" />
+              <XAxis
+                dataKey="night"
+                tick={{ fontSize: 11, fill: "#71717A" }}
+                tickFormatter={(v) => `N${v}`}
+              />
+              <YAxis
+                domain={domain}
+                tick={{ fontSize: 11, fill: "#71717A" }}
+                unit={chartMetric === "walk" ? " m" : "%"}
+                width={54}
+              />
+              <Tooltip
+                formatter={(val: number) =>
+                  chartMetric === "walk"
+                    ? `${val.toFixed(2)} m`
+                    : `${val.toFixed(1)}%`
+                }
+                labelFormatter={(l) => `Night ${l} (click to inspect)`}
+                contentStyle={{
+                  backgroundColor: "#12151B",
+                  borderColor: "#27272A",
+                  borderRadius: "6px",
+                  fontSize: "11px",
+                  color: "#F4F4F5",
+                }}
+              />
+              <Legend
+                verticalAlign="top"
+                align="right"
+                height={26}
+                wrapperStyle={{ fontSize: 11 }}
+              />
+              <ReferenceLine
+                x={seasonalFlipNight}
+                stroke="#B45309"
+                strokeDasharray="4 4"
+                label={{
+                  value: "Seasonal Flip",
+                  position: "insideTopLeft",
+                  fill: "#B45309",
+                  fontSize: 10,
+                }}
+              />
+              <ReferenceLine x={currentNight} stroke="#18181B" strokeWidth={1.6} />
+
+              {chartMetric === "walk" ? (
+                <>
+                  <Line
+                    type="monotone"
+                    dataKey="static_abc"
+                    name="Static ABC"
+                    stroke="#A1A1AA"
+                    strokeDasharray="4 3"
+                    strokeWidth={1.8}
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="coi"
+                    name="Demand COI"
+                    stroke="#52525B"
+                    strokeWidth={1.8}
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="morphoslot"
+                    name="MORPHOSLOT"
+                    stroke="#0F766E"
+                    strokeWidth={2.5}
+                    dot={{ r: 2.5 }}
+                  />
+                </>
+              ) : (
+                <>
+                  <Line
+                    type="monotone"
+                    dataKey="perish_static"
+                    name="Static ABC"
+                    stroke="#A1A1AA"
+                    strokeDasharray="4 3"
+                    strokeWidth={1.8}
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="perish_morph"
+                    name="MORPHOSLOT"
+                    stroke="#0F766E"
+                    strokeWidth={2.5}
+                    dot={{ r: 2.5 }}
+                  />
+                </>
+              )}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    );
+  }
 );
 
-/* ============================================================================
-   MAIN FLOOR SIMULATOR TAB
-   ============================================================================ */
 export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
   timeline,
   params,
@@ -1178,10 +275,14 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
   onRunTimeline,
 }) => {
   const [simMode, setSimMode] = useState<SimMode>("timelapse");
-  const [floorView, setFloorView] = useState<FloorView>("25d");
-  const [layer2D, setLayer2D] = useState<Layer2D>("cost");
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("rack");
+  const [floorView, setFloorView] = useState<FloorViewMode>("25d");
+  const [layoutCompare, setLayoutCompare] =
+    useState<LayoutCompareMode>("morphoslot");
+  const [layer2D, setLayer2D] = useState<Layer2DMetric>("demand");
+  const [inspectorTab, setInspectorTab] = useState<InspectorTabMode>("rack");
+  const [chartMetric, setChartMetric] = useState<ChartMetricMode>("walk");
   const [optionsOpen, setOptionsOpen] = useState<boolean>(false);
+  const [guideOpen, setGuideOpen] = useState<boolean>(false);
 
   // Mode 1: Multi-Night Playback State
   const [nightIdx, setNightIdx] = useState<number>(0);
@@ -1189,21 +290,20 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
   const [playSpeed, setPlaySpeed] = useState<1 | 2>(1);
   const [animateMoves, setAnimateMoves] = useState<boolean>(true);
   const [selectedBayId, setSelectedBayId] = useState<string>("B_10_01");
-  const [focusedMoveSeq, setFocusedMoveSeq] = useState<number | null>(null);
-  const [hoverBay, setHoverBay] = useState<{
+  const [focusRequest, setFocusRequest] = useState<{
     bayId: string;
-    x: number;
-    y: number;
+    seq: number;
   } | null>(null);
+  const [focusedMoveSeq, setFocusedMoveSeq] = useState<number | null>(null);
 
   // Mode 2: S-Shape Picker Race State
   const [selectedOrderIdx, setSelectedOrderIdx] = useState<number>(0);
   const [racePlaying, setRacePlaying] = useState<boolean>(false);
   const [raceTimeSec, setRaceTimeSec] = useState<number>(0);
   const [raceSpeed, setRaceSpeed] = useState<1 | 2 | 4>(2);
+  const [highlightedSkuId, setHighlightedSkuId] = useState<string | null>(null);
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
-
+  // Initialize playback when new timeline loads
   useEffect(() => {
     if (!timeline || timeline.frames.length === 0) return;
     setNightIdx(timeline.frames.length - 1);
@@ -1212,11 +312,13 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     setSelectedOrderIdx(0);
     setRacePlaying(false);
     setRaceTimeSec(0);
+    setHighlightedSkuId(null);
   }, [timeline]);
 
+  // Multi-night auto-playback timer
   useEffect(() => {
     if (!isPlaying || !timeline || timeline.frames.length === 0) return;
-    const intervalMs = Math.round(900 / playSpeed);
+    const intervalMs = Math.round(950 / playSpeed);
     const id = window.setInterval(() => {
       setNightIdx((prev) => {
         if (prev >= timeline.frames.length - 1) {
@@ -1229,6 +331,37 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     return () => window.clearInterval(id);
   }, [isPlaying, playSpeed, timeline]);
 
+  // Keyboard shortcuts (Space = Play/Pause, Left/Right = Step Night)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (!timeline || timeline.frames.length === 0) return;
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (simMode === "timelapse") {
+          if (nightIdx >= timeline.frames.length - 1 && !isPlaying) {
+            setNightIdx(0);
+          }
+          setIsPlaying((p) => !p);
+        } else {
+          setRacePlaying((p) => !p);
+        }
+      } else if (simMode === "timelapse" && e.code === "ArrowLeft") {
+        e.preventDefault();
+        setIsPlaying(false);
+        setNightIdx((n) => Math.max(0, n - 1));
+      } else if (simMode === "timelapse" && e.code === "ArrowRight") {
+        e.preventDefault();
+        setIsPlaying(false);
+        setNightIdx((n) => Math.min(timeline.frames.length - 1, n + 1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [simMode, timeline, nightIdx, isPlaying]);
+
   const currentFrame: TimelineFrame | null = useMemo(() => {
     if (!timeline || timeline.frames.length === 0) return null;
     return timeline.frames[Math.min(nightIdx, timeline.frames.length - 1)];
@@ -1239,40 +372,14 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
       return {
         nodeById: new Map<string, TimelineLayoutNode>(),
         bayIndex: new Map<string, number>(),
-        sortedIsoBays: [] as TimelineLayoutNode[],
       };
     }
     const nodeById = new Map<string, TimelineLayoutNode>();
     for (const n of timeline.layout.nodes) nodeById.set(n.node_id, n);
     const bayIndex = new Map<string, number>();
     timeline.layout.bay_node_ids.forEach((id, i) => bayIndex.set(id, i));
-
-    const sortedIsoBays = timeline.layout.nodes
-      .filter((n) => n.kind === "bay")
-      .slice()
-      .sort((a, b) => {
-        const [, ay] = isoProject(a.x_m, a.y_m, 0);
-        const [, by] = isoProject(b.x_m, b.y_m, 0);
-        return ay - by;
-      });
-
-    return { nodeById, bayIndex, sortedIsoBays };
+    return { nodeById, bayIndex };
   }, [timeline]);
-
-  const bayMetricRange = useMemo(() => {
-    if (!currentFrame) return { min: 0, max: 10, maxHot: 10 };
-    const arr =
-      layer2D === "load" ? currentFrame.bay_loads : currentFrame.bay_costs;
-    const min = arr.length ? Math.min(...arr) : 0;
-    const max = arr.length ? Math.max(...arr) : 10;
-    let maxHot = 1;
-    for (const triple of currentFrame.bay_level_hot) {
-      for (const v of triple) {
-        if (v > maxHot) maxHot = v;
-      }
-    }
-    return { min, max, maxHot };
-  }, [currentFrame, layer2D]);
 
   const approvedMoves = useMemo(
     () => (currentFrame?.moves ?? []).filter((m) => m.approved),
@@ -1286,18 +393,10 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
       static_abc: fr.metrics.static_abc_distance_m,
       coi: fr.metrics.coi_distance_m,
       morphoslot: fr.metrics.morphoslot_distance_m,
+      perish_static: fr.metrics.perishable_golden_static_pct,
+      perish_morph: fr.metrics.perishable_golden_morphoslot_pct,
     }));
   }, [timeline]);
-
-  const trajectoryDomain = useMemo<[number, number]>(() => {
-    if (trajectorySeries.length === 0) return [240, 310];
-    const all = trajectorySeries.flatMap((d) => [
-      d.static_abc,
-      d.coi,
-      d.morphoslot,
-    ]);
-    return [Math.floor(Math.min(...all) - 4), Math.ceil(Math.max(...all) + 4)];
-  }, [trajectorySeries]);
 
   const activeOrder = useMemo(() => {
     if (!timeline || timeline.sample_orders.length === 0) return null;
@@ -1306,16 +405,21 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     ];
   }, [timeline, selectedOrderIdx]);
 
+  const pickerSpeedMps =
+    timeline?.metadata.picker_speed_mps ?? DEFAULT_PICKER_SPEED_MPS;
+
   const raceTotals = useMemo(() => {
     if (!activeOrder) return { staticSec: 1, morphSec: 1, maxSec: 1 };
-    const staticSec = activeOrder.static_route.distance_m / PICKER_SPEED_MPS;
-    const morphSec = activeOrder.morphoslot_route.distance_m / PICKER_SPEED_MPS;
+    const staticSec =
+      activeOrder.static_route.distance_m / Math.max(pickerSpeedMps, 0.1);
+    const morphSec =
+      activeOrder.morphoslot_route.distance_m / Math.max(pickerSpeedMps, 0.1);
     return {
       staticSec,
       morphSec,
       maxSec: Math.max(staticSec, morphSec, 1),
     };
-  }, [activeOrder]);
+  }, [activeOrder, pickerSpeedMps]);
 
   useEffect(() => {
     if (simMode !== "race" || !racePlaying || !activeOrder) return;
@@ -1326,8 +430,8 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
       const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
       last = now;
       accDt += dt;
-      if (accDt >= 0.04) {
-        const step = accDt * 16 * raceSpeed;
+      if (accDt >= 0.035) {
+        const step = accDt * 15 * raceSpeed;
         accDt = 0;
         setRaceTimeSec((prev) => {
           const next = prev + step;
@@ -1373,37 +477,41 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     [params, onParamsChange, onRunTimeline]
   );
 
-  const handleHoverBay = useCallback(
-    (bayId: string | null, ev?: React.MouseEvent<SVGElement>) => {
-      if (!bayId || !ev) {
-        setHoverBay(null);
-        return;
+  const handleSelectBayAndFocus = useCallback((bayId: string) => {
+    setSelectedBayId(bayId);
+    setFocusRequest((prev) => ({ bayId, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+
+  const handleFocusMove = useCallback(
+    (moveSeq: number | null, targetBayId?: string) => {
+      setFocusedMoveSeq(moveSeq);
+      if (targetBayId) {
+        setSelectedBayId(targetBayId);
+        setFocusRequest((prev) => ({
+          bayId: targetBayId,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
       }
-      const rect = stageRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const x = Math.min(Math.max(ev.clientX - rect.left + 12, 12), rect.width - 210);
-      const y = Math.min(Math.max(ev.clientY - rect.top - 12, 12), rect.height - 90);
-      setHoverBay((prev) => {
-        if (prev && prev.bayId === bayId && Math.abs(prev.x - x) < 6 && Math.abs(prev.y - y) < 6) {
-          return prev;
-        }
-        return { bayId, x, y };
-      });
     },
     []
   );
 
   const selectedBayNode = layoutMaps.nodeById.get(selectedBayId) ?? null;
   const selectedBayIdx = layoutMaps.bayIndex.get(selectedBayId);
-  const selectedBayHot =
+  const selectedBayCost =
     currentFrame && selectedBayIdx !== undefined
-      ? currentFrame.bay_level_hot[selectedBayIdx]
-      : [0, 0, 0];
-  const selectedBayOcc =
+      ? currentFrame.bay_costs[selectedBayIdx] ?? null
+      : null;
+  const selectedBayHot: [number, number, number] =
     currentFrame && selectedBayIdx !== undefined
-      ? currentFrame.bay_level_occ[selectedBayIdx]
+      ? (layoutCompare === "static" && currentFrame.static_bay_level_hot
+          ? currentFrame.static_bay_level_hot[selectedBayIdx]
+          : currentFrame.bay_level_hot[selectedBayIdx]) ?? [0, 0, 0]
       : [0, 0, 0];
-  const selectedBayInventory = timeline?.bay_inventory_final[selectedBayId];
+  const selectedBayOcc: [number, number, number] =
+    currentFrame && selectedBayIdx !== undefined
+      ? currentFrame.bay_level_occ[selectedBayIdx] ?? [0, 0, 0]
+      : [0, 0, 0];
 
   const milestones = useMemo(() => {
     if (!timeline) return [];
@@ -1420,9 +528,48 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     ];
   }, [timeline]);
 
+  const nightStory = useMemo(() => {
+    if (!timeline || !currentFrame) return null;
+    return buildNightStory(
+      currentFrame,
+      timeline.metadata,
+      params.blocked_aisles,
+      layoutCompare
+    );
+  }, [timeline, currentFrame, params.blocked_aisles, layoutCompare]);
+
+  const operationalImpact = useMemo(() => {
+    if (!timeline || !currentFrame) return null;
+    const m = currentFrame.metrics;
+    const orders = m.order_count ?? timeline.metadata.orders_per_night;
+    const totalStaticM =
+      m.total_static_distance_m ?? m.static_abc_distance_m * orders;
+    const totalMorphM =
+      m.total_morphoslot_distance_m ?? m.morphoslot_distance_m * orders;
+    const savedTonightM = Math.max(0, totalStaticM - totalMorphM);
+    const savedKm = savedTonightM / 1000;
+    const savedMin = savedTonightM / Math.max(pickerSpeedMps, 0.1) / 60;
+    const walkPctDiff =
+      ((m.morphoslot_distance_m - m.static_abc_distance_m) /
+        Math.max(m.static_abc_distance_m, 1)) *
+      100;
+    const perishGainPts =
+      m.perishable_golden_morphoslot_pct - m.perishable_golden_static_pct;
+    const balance = describeAisleBalance(m.aisle_gini_morphoslot);
+
+    return {
+      orders,
+      savedKm,
+      savedMin,
+      walkPctDiff,
+      perishGainPts,
+      balance,
+    };
+  }, [timeline, currentFrame, pickerSpeedMps]);
+
   return (
-    <div className="space-y-5 tabular-nums">
-      {/* Unified Single-Row Top Control Bar */}
+    <div className="space-y-4 tabular-nums">
+      {/* Unified Top Control Bar */}
       <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Left: Mode Switch */}
@@ -1444,7 +591,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              Time-Lapse
+              Warehouse Time-Lapse
             </button>
             <button
               type="button"
@@ -1459,42 +606,73 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               }`}
             >
               <Compass className="w-3.5 h-3.5" />
-              Order Race
+              Order Picker Race
             </button>
           </div>
 
-          {/* Right: View + Scenario + Options */}
+          {/* Right: View + Layout Compare + Scenario + Guide + Settings */}
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {simMode === "timelapse" && (
-              <div
-                role="group"
-                aria-label="Floor projection"
-                className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium"
-              >
-                <button
-                  type="button"
-                  onClick={() => setFloorView("2d")}
-                  className={`px-2.5 py-1 rounded-[5px] transition-colors ${
-                    floorView === "2d"
-                      ? "bg-white text-zinc-900 font-semibold shadow-sm"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
+              <>
+                <div
+                  role="group"
+                  aria-label="Floor projection"
+                  className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium"
                 >
-                  2D
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFloorView("25d")}
-                  className={`px-2.5 py-1 rounded-[5px] inline-flex items-center gap-1 transition-colors ${
-                    floorView === "25d"
-                      ? "bg-white text-zinc-900 font-semibold shadow-sm"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
+                  <button
+                    type="button"
+                    onClick={() => setFloorView("25d")}
+                    className={`px-2.5 py-1 rounded-[5px] inline-flex items-center gap-1 transition-colors ${
+                      floorView === "25d"
+                        ? "bg-white text-zinc-900 font-semibold shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    <Box className="w-3 h-3" />
+                    2.5D Digital Twin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFloorView("2d")}
+                    className={`px-2.5 py-1 rounded-[5px] transition-colors ${
+                      floorView === "2d"
+                        ? "bg-white text-zinc-900 font-semibold shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    2D Floor Plan
+                  </button>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Layout comparison"
+                  className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium"
                 >
-                  <Box className="w-3 h-3" />
-                  2.5D
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setLayoutCompare("morphoslot")}
+                    className={`px-2.5 py-1 rounded-[5px] transition-colors ${
+                      layoutCompare === "morphoslot"
+                        ? "bg-teal-700 text-white font-semibold shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    MORPHOSLOT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLayoutCompare("static")}
+                    className={`px-2.5 py-1 rounded-[5px] transition-colors ${
+                      layoutCompare === "static"
+                        ? "bg-zinc-900 text-white font-semibold shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    Static ABC
+                  </button>
+                </div>
+              </>
             )}
 
             <label className="inline-flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1 text-[11px]">
@@ -1508,11 +686,25 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                 }
                 className="bg-transparent font-semibold text-zinc-900 focus:outline-none"
               >
-                <option value="normal">Normal</option>
-                <option value="surge30">+30% Surge</option>
-                <option value="blocked10">Blocked A10</option>
+                <option value="normal">Normal Operations</option>
+                <option value="surge30">+30% Peak Surge</option>
+                <option value="blocked10">Blocked Aisle A10</option>
               </select>
             </label>
+
+            <button
+              type="button"
+              aria-expanded={guideOpen}
+              onClick={() => setGuideOpen((g) => !g)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                guideOpen
+                  ? "bg-teal-700 text-white border-teal-700"
+                  : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              Guide
+            </button>
 
             <button
               type="button"
@@ -1525,12 +717,49 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              Options
+              Settings
             </button>
           </div>
         </div>
 
-        {/* Collapsible Scale & Budget Options */}
+        {/* 30-Second Plain-English Guide Strip */}
+        {guideOpen && (
+          <div className="pt-3 border-t border-zinc-100 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-md bg-zinc-50 border border-zinc-200 p-3">
+              <div className="font-semibold text-zinc-900 mb-1">
+                1. What the Colors Mean
+              </div>
+              <p className="text-[11.5px] text-zinc-600 leading-relaxed">
+                Bright <strong className="text-amber-700">gold</strong> and{" "}
+                <strong className="text-teal-700">teal</strong> pallets are high-demand items.
+                Compare <strong>Static ABC</strong> vs <strong>MORPHOSLOT</strong> to see hot items
+                move from distant rear/high racks down to the dock-adjacent Ground Golden Zone.
+              </p>
+            </div>
+            <div className="rounded-md bg-zinc-50 border border-zinc-200 p-3">
+              <div className="font-semibold text-zinc-900 mb-1">
+                2. How Slime-Mould Flow Works
+              </div>
+              <p className="text-[11.5px] text-zinc-600 leading-relaxed">
+                Glowing floor particles show active corridor traffic from the Dispatch Dock.
+                Click any aisle header (<strong>A01–A20</strong>) to simulate a blocked aisle—traffic
+                and forklift moves instantly reroute around it while keeping Cold Room &amp; weight locks 100% safe.
+              </p>
+            </div>
+            <div className="rounded-md bg-zinc-50 border border-zinc-200 p-3">
+              <div className="font-semibold text-zinc-900 mb-1">
+                3. Prove Savings on Real Orders
+              </div>
+              <p className="text-[11.5px] text-zinc-600 leading-relaxed">
+                Switch to <strong>Order Picker Race</strong> to watch two pickers walk the exact same
+                customer order side-by-side (Static ABC vs MORPHOSLOT), or search any SKU/Bay in the
+                inspector and export the forklift move CSV.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Collapsible Scale, Budget & Noise Settings */}
         {optionsOpen && (
           <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
@@ -1552,13 +781,13 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   className="bg-transparent font-mono font-semibold text-zinc-900 focus:outline-none"
                 >
                   <option value={1200}>1,200 (Fast)</option>
-                  <option value={2000}>2,000</option>
-                  <option value={4000}>4,000 (Full)</option>
+                  <option value={2000}>2,000 (Medium)</option>
+                  <option value={4000}>4,000 (Full Facility)</option>
                 </select>
               </label>
 
               <label className="inline-flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1.5 text-[11px]">
-                <span className="text-zinc-500 font-medium">Budget M</span>
+                <span className="text-zinc-500 font-medium">Nightly Move Limit</span>
                 <select
                   value={params.move_budget}
                   disabled={loading}
@@ -1569,9 +798,30 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   }}
                   className="bg-transparent font-mono font-semibold text-zinc-900 focus:outline-none"
                 >
-                  <option value={15}>15 moves/n</option>
-                  <option value={25}>25 moves/n</option>
-                  <option value={40}>40 moves/n</option>
+                  <option value={15}>15 moves/night</option>
+                  <option value={25}>25 moves/night</option>
+                  <option value={40}>40 moves/night</option>
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1.5 text-[11px]">
+                <span className="text-zinc-500 font-medium">Barcode Noise</span>
+                <select
+                  value={params.missing_id_rate}
+                  disabled={loading}
+                  onChange={(e) => {
+                    const next = {
+                      ...params,
+                      missing_id_rate: Number(e.target.value),
+                    };
+                    onParamsChange(next);
+                    void onRunTimeline(next);
+                  }}
+                  className="bg-transparent font-mono font-semibold text-zinc-900 focus:outline-none"
+                >
+                  <option value={0}>0% Clean</option>
+                  <option value={0.03}>3% Realistic Legacy</option>
+                  <option value={0.15}>15% Degraded Stress</option>
                 </select>
               </label>
             </div>
@@ -1583,7 +833,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              {loading ? "Simulating…" : "Re-run Timeline"}
+              {loading ? "Simulating…" : "Re-run Simulation"}
             </button>
           </div>
         )}
@@ -1604,10 +854,10 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
 
       {!timeline && loading && (
         <div className="space-y-4 animate-pulse">
-          <div className="h-[460px] rounded-lg bg-[#12151B] border border-zinc-800" />
+          <div className="h-[520px] rounded-lg bg-[#0F131A] border border-zinc-800" />
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-7 h-64 rounded-lg bg-white border border-zinc-200" />
-            <div className="lg:col-span-5 h-64 rounded-lg bg-white border border-zinc-200" />
+            <div className="lg:col-span-7 h-72 rounded-lg bg-white border border-zinc-200" />
+            <div className="lg:col-span-5 h-72 rounded-lg bg-white border border-zinc-200" />
           </div>
         </div>
       )}
@@ -1616,25 +866,63 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
           MODE 1: MULTI-NIGHT WAREHOUSE TIME-LAPSE
          ===================================================================== */}
       {timeline && currentFrame && simMode === "timelapse" && (
-        <div className="space-y-5">
+        <div className="space-y-4">
+          {/* Plain-English Contextual Story Banner */}
+          {nightStory && (
+            <div
+              className={`rounded-lg border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                nightStory.tone === "amber"
+                  ? "bg-amber-50/70 border-amber-200 text-amber-950"
+                  : nightStory.tone === "red"
+                  ? "bg-red-50/70 border-red-200 text-red-950"
+                  : nightStory.tone === "teal"
+                  ? "bg-teal-50/60 border-teal-200 text-teal-950"
+                  : "bg-white border-zinc-200 text-zinc-800"
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide shrink-0 ${
+                    nightStory.tone === "amber"
+                      ? "bg-amber-200/80 text-amber-950"
+                      : nightStory.tone === "red"
+                      ? "bg-red-200/80 text-red-950"
+                      : nightStory.tone === "teal"
+                      ? "bg-teal-700 text-white"
+                      : "bg-zinc-200 text-zinc-800"
+                  }`}
+                >
+                  {nightStory.badge}
+                </span>
+                <span className="font-semibold">{nightStory.headline}</span>
+                <span className="text-[11.5px] opacity-85">{nightStory.detail}</span>
+              </div>
+              <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                Synthetic ~8,000 m² simulation
+              </span>
+            </div>
+          )}
+
+          {/* Main Digital Twin Viewport Card */}
           <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
             {/* Viewport Header */}
             <div className="px-4 py-2.5 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-sm font-semibold text-zinc-900">
-                  Night {currentFrame.night_day} / {timeline.metadata.num_nights}
+                  Night {currentFrame.night_day} of {timeline.metadata.num_nights}
                 </h2>
-                {currentFrame.is_seasonal_flip ? (
-                  <span className="px-2 py-0.5 rounded border border-amber-700/40 bg-amber-50 text-amber-800 text-[10px] font-semibold uppercase tracking-wide">
-                    Seasonal Flip
-                  </span>
-                ) : currentFrame.night_day > timeline.metadata.seasonal_flip_night ? (
-                  <span className="px-2 py-0.5 rounded border border-teal-700/30 bg-teal-50 text-teal-800 text-[10px] font-medium">
-                    Post-Flip Adaptation
-                  </span>
-                ) : (
-                  <span className="px-2 py-0.5 rounded border border-zinc-200 bg-zinc-50 text-zinc-600 text-[10px] font-medium">
-                    Baseline Regime
+                <span className="text-[11px] text-zinc-500">
+                  Showing{" "}
+                  <strong className="text-zinc-800">
+                    {layoutCompare === "morphoslot"
+                      ? "MORPHOSLOT Adapted Layout"
+                      : "Static ABC Baseline"}
+                  </strong>
+                </span>
+                {loading && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-100 text-[10.5px] text-zinc-700 font-medium">
+                    <RefreshCw className="w-3 h-3 animate-spin text-teal-700" />
+                    Recalculating…
                   </span>
                 )}
               </div>
@@ -1648,9 +936,9 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   >
                     {(
                       [
-                        { id: "cost", label: "Cost" },
-                        { id: "conductivity", label: "Conductance" },
-                        { id: "load", label: "Load" },
+                        { id: "demand", label: "Pick Demand" },
+                        { id: "cost", label: "Travel Cost" },
+                        { id: "flow", label: "Corridor Flow" },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1669,18 +957,20 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setAnimateMoves((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
-                    animateMoves
-                      ? "bg-zinc-900 text-white border-zinc-900"
-                      : "bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50"
-                  }`}
-                >
-                  <Truck className="w-3.5 h-3.5" />
-                  Animate Moves ({approvedMoves.length})
-                </button>
+                {layoutCompare === "morphoslot" && (
+                  <button
+                    type="button"
+                    onClick={() => setAnimateMoves((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                      animateMoves
+                        ? "bg-zinc-900 text-white border-zinc-900"
+                        : "bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50"
+                    }`}
+                  >
+                    <Truck className="w-3.5 h-3.5" />
+                    Forklifts ({approvedMoves.length})
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1688,7 +978,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               <div className="px-4 py-1.5 bg-red-50/70 border-b border-red-200/80 flex flex-wrap items-center gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1 font-semibold text-red-800">
                   <AlertOctagon className="w-3.5 h-3.5" />
-                  Blocked Aisles:
+                  Blocked Aisles (click to reopen):
                 </span>
                 {params.blocked_aisles.map((aNum) => (
                   <button
@@ -1704,95 +994,25 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
               </div>
             )}
 
-            {/* Matte Charcoal CAD Canvas */}
-            <div
-              ref={stageRef}
-              className="relative bg-[#12151B] overflow-x-auto telemetry-scroll"
-              onMouseLeave={() => setHoverBay(null)}
-            >
-              {loading && (
-                <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-900/95 border border-zinc-700 text-[11px] font-medium text-zinc-200">
-                  <RefreshCw className="w-3 h-3 animate-spin text-teal-400" />
-                  Updating…
-                </div>
-              )}
+            {/* High-DPI Interactive Warehouse Canvas */}
+            <WarehouseFloorCanvas
+              nodes={timeline.layout.nodes}
+              edges={timeline.layout.edges}
+              currentFrame={currentFrame}
+              floorView={floorView}
+              layoutCompare={layoutCompare}
+              layer2D={layer2D}
+              blockedAisles={params.blocked_aisles}
+              selectedBayId={selectedBayId}
+              animateMoves={animateMoves}
+              approvedMoves={approvedMoves}
+              focusedMoveSeq={focusedMoveSeq}
+              focusRequest={focusRequest}
+              onSelectBay={setSelectedBayId}
+              onToggleAisleBlock={toggleAisleBlock}
+            />
 
-              {floorView === "2d" ? (
-                <BlueprintFloorLayer
-                  nodes={timeline.layout.nodes}
-                  edges={timeline.layout.edges}
-                  nodeById={layoutMaps.nodeById}
-                  bayIndex={layoutMaps.bayIndex}
-                  currentFrame={currentFrame}
-                  layer2D={layer2D}
-                  metricRange={bayMetricRange}
-                  blockedAisles={params.blocked_aisles}
-                  selectedBayId={selectedBayId}
-                  animateMoves={animateMoves}
-                  approvedMoves={approvedMoves}
-                  focusedMoveSeq={focusedMoveSeq}
-                  onToggleAisleBlock={toggleAisleBlock}
-                  onSelectBay={setSelectedBayId}
-                  onHoverBay={handleHoverBay}
-                />
-              ) : (
-                <IsoFloorLayer
-                  sortedIsoBays={layoutMaps.sortedIsoBays}
-                  edges={timeline.layout.edges}
-                  nodeById={layoutMaps.nodeById}
-                  bayIndex={layoutMaps.bayIndex}
-                  currentFrame={currentFrame}
-                  maxHot={bayMetricRange.maxHot}
-                  blockedAisles={params.blocked_aisles}
-                  selectedBayId={selectedBayId}
-                  animateMoves={animateMoves}
-                  approvedMoves={approvedMoves}
-                  focusedMoveSeq={focusedMoveSeq}
-                  onSelectBay={setSelectedBayId}
-                  onHoverBay={handleHoverBay}
-                />
-              )}
-
-              {hoverBay && (() => {
-                const bn = layoutMaps.nodeById.get(hoverBay.bayId);
-                const idx = layoutMaps.bayIndex.get(hoverBay.bayId);
-                if (!bn || idx === undefined) return null;
-                const hot = currentFrame.bay_level_hot[idx] ?? [0, 0, 0];
-                return (
-                  <div
-                    style={{ left: hoverBay.x, top: hoverBay.y }}
-                    className="pointer-events-none absolute z-30 w-52 rounded-md bg-zinc-950/95 border border-zinc-700 px-3 py-2 text-[11px] text-zinc-200 shadow-lg"
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-mono font-bold text-white">{bn.node_id}</span>
-                      <span className="text-[9.5px] font-mono text-zinc-400">
-                        {bn.zone_type}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-zinc-400">
-                      <span>Access Cost C_l:</span>
-                      <span className="font-mono text-teal-300">
-                        {currentFrame.bay_costs[idx]?.toFixed(2)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-zinc-400">
-                      <span>Sink Load w_l:</span>
-                      <span className="font-mono text-zinc-100">
-                        {currentFrame.bay_loads[idx]?.toFixed(1)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-zinc-400 pt-0.5 border-t border-zinc-800 mt-1">
-                      <span>Tier Picks G/M/H:</span>
-                      <span className="font-mono text-zinc-100">
-                        {hot[0].toFixed(0)} / {hot[1].toFixed(0)} / {hot[2].toFixed(0)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* Playback Transport + Milestone Quick-Jumps */}
+            {/* Playback Transport + Milestones */}
             <div className="px-4 py-3 bg-zinc-50 border-t border-zinc-200 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -1878,224 +1098,144 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   />
                 </div>
 
-                {/* 3 Crisp Live Metrics */}
-                <div className="flex flex-wrap items-center gap-4 text-xs">
-                  <div>
-                    <span className="text-zinc-500">Walk: </span>
-                    <strong className="font-mono text-zinc-900">
-                      {currentFrame.metrics.morphoslot_distance_m.toFixed(1)} m
-                    </strong>{" "}
-                    <span className="font-mono text-teal-700 font-semibold">
-                      (
-                      {(
-                        ((currentFrame.metrics.morphoslot_distance_m -
-                          currentFrame.metrics.static_abc_distance_m) /
-                          Math.max(currentFrame.metrics.static_abc_distance_m, 1)) *
-                        100
-                      ).toFixed(1)}
-                      %)
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500">Moves: </span>
-                    <strong className="font-mono text-zinc-900">
-                      {currentFrame.metrics.moves_used}/{timeline.metadata.move_budget}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500">Violations: </span>
-                    <strong className="font-mono text-teal-700">
-                      {currentFrame.metrics.zone_violations}
-                    </strong>
-                  </div>
+                {/* Milestone Quick-Jumps */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {milestones.map((ms) => (
+                    <button
+                      key={ms.label}
+                      type="button"
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setNightIdx(ms.idx);
+                      }}
+                      className={`px-2 py-1 rounded border font-mono transition-colors ${
+                        nightIdx === ms.idx
+                          ? "bg-zinc-900 text-white border-zinc-900 font-semibold"
+                          : "bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-100"
+                      }`}
+                    >
+                      {ms.label}
+                    </button>
+                  ))}
                 </div>
-              </div>
-
-              {/* Milestone Quick-Jump Pills */}
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="text-zinc-400 mr-1">Jump to:</span>
-                {milestones.map((ms) => (
-                  <button
-                    key={ms.label}
-                    type="button"
-                    onClick={() => {
-                      setIsPlaying(false);
-                      setNightIdx(ms.idx);
-                    }}
-                    className={`px-2 py-0.5 rounded border font-mono transition-colors ${
-                      nightIdx === ms.idx
-                        ? "bg-zinc-900 text-white border-zinc-900 font-semibold"
-                        : "bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-100"
-                    }`}
-                  >
-                    {ms.label}
-                  </button>
-                ))}
               </div>
             </div>
           </div>
 
-          {/* Lower Split: Trajectory Chart + 3-Tier Rack Inspector */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <TrajectoryChartPanel
-              trajectorySeries={trajectorySeries}
-              trajectoryDomain={trajectoryDomain}
-              numNights={timeline.metadata.num_nights}
-              seasonalFlipNight={timeline.metadata.seasonal_flip_night}
-              currentNight={currentFrame.night_day}
-            />
-
-            <div className="lg:col-span-5 bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 flex flex-col">
-              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-200 mb-3">
-                <div className="flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-teal-700" />
-                  <span className="font-mono text-xs font-bold text-zinc-900">
-                    {selectedBayId}
-                  </span>
-                  {selectedBayNode && (
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200">
-                      {selectedBayNode.zone_type}
-                    </span>
-                  )}
+          {/* 4-Card Practical Operational Impact Strip */}
+          {operationalImpact && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+                <div className="text-[11px] font-medium text-zinc-500">
+                  Avg Walk / Order (Night {currentFrame.night_day})
                 </div>
-                <div className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium">
-                  <button
-                    type="button"
-                    onClick={() => setInspectorTab("rack")}
-                    className={`px-2 py-0.5 rounded-[4px] ${
-                      inspectorTab === "rack"
-                        ? "bg-white text-zinc-900 font-semibold shadow-sm"
-                        : "text-zinc-600"
-                    }`}
-                  >
-                    Rack Elevation
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInspectorTab("moves")}
-                    className={`px-2 py-0.5 rounded-[4px] ${
-                      inspectorTab === "moves"
-                        ? "bg-white text-zinc-900 font-semibold shadow-sm"
-                        : "text-zinc-600"
-                    }`}
-                  >
-                    N{currentFrame.night_day} Moves ({approvedMoves.length})
-                  </button>
+                <div className="mt-1 flex items-baseline justify-between gap-2">
+                  <span className="text-xl font-bold font-mono text-zinc-900">
+                    {currentFrame.metrics.morphoslot_distance_m.toFixed(1)} m
+                  </span>
+                  <span className="text-xs font-mono font-semibold text-teal-700">
+                    {operationalImpact.walkPctDiff.toFixed(1)}% vs Static
+                  </span>
+                </div>
+                <div className="text-[10.5px] text-zinc-400 mt-1">
+                  Static ABC baseline: {currentFrame.metrics.static_abc_distance_m.toFixed(1)} m
                 </div>
               </div>
 
-              {inspectorTab === "rack" ? (
-                <div className="space-y-2.5 flex-1">
-                  <p className="text-[11px] text-zinc-500">
-                    Click any bay on the floor to inspect its 3 rack tiers (final-night SKU snapshot &amp; Night {currentFrame.night_day} demand).
-                  </p>
-                  {(
-                    [
-                      { lvl: "H" as const, title: "Level H · High Reserve", idx: 2 },
-                      { lvl: "M" as const, title: "Level M · Mid Reach", idx: 1 },
-                      { lvl: "G" as const, title: "Level G · Golden Zone (Ground)", idx: 0 },
-                    ] as const
-                  ).map((tier) => {
-                    const hotVal = selectedBayHot[tier.idx] ?? 0;
-                    const occCount = selectedBayOcc[tier.idx] ?? 0;
-                    const slots = selectedBayInventory?.[tier.lvl] ?? [];
-                    return (
-                      <div
-                        key={tier.lvl}
-                        className={`rounded-md border p-2.5 text-xs ${
-                          tier.lvl === "G"
-                            ? "border-teal-700/30 bg-teal-50/30"
-                            : "border-zinc-200 bg-zinc-50/70"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="font-semibold text-zinc-900 text-[11px]">
-                            {tier.title}
-                          </span>
-                          <span className="font-mono text-[10px] text-zinc-600">
-                            {occCount}/6 slots · {hotVal.toFixed(1)} picks
-                          </span>
-                        </div>
-                        {slots.length > 0 ? (
-                          <div className="grid grid-cols-2 gap-1.5">
-                            {slots.map((s) => (
-                              <div
-                                key={s.slot_id}
-                                className="rounded border border-zinc-200 bg-white px-2 py-1 flex items-center justify-between gap-1 text-[10.5px]"
-                              >
-                                <span className="font-mono font-semibold text-zinc-800 truncate">
-                                  {s.sku_id}
-                                </span>
-                                <span className="font-mono text-teal-700 font-semibold shrink-0">
-                                  {s.eff_picks.toFixed(1)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="text-[11px] text-zinc-400">
-                            No occupied slots recorded
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+              <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+                <div className="text-[11px] font-medium text-zinc-500">
+                  Est. Walking Saved Tonight
                 </div>
-              ) : (
-                <div className="overflow-y-auto max-h-60 border border-zinc-200 rounded-md telemetry-scroll">
-                  <table className="w-full text-[11px] text-left">
-                    <thead className="bg-zinc-50 text-zinc-600 sticky top-0 border-b border-zinc-200">
-                      <tr>
-                        <th className="py-1.5 px-2">SKU</th>
-                        <th className="py-1.5 px-2">From → To</th>
-                        <th className="py-1.5 px-2 text-right">Gain</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-100 font-mono">
-                      {approvedMoves.map((m) => {
-                        const isFoc = focusedMoveSeq === m.move_seq;
-                        const lFrom = slotIdToLevel(m.from_slot_id);
-                        const lTo = slotIdToLevel(m.to_slot_id);
-                        return (
-                          <tr
-                            key={m.move_seq}
-                            onClick={() => {
-                              setFocusedMoveSeq(isFoc ? null : m.move_seq);
-                              setSelectedBayId(slotIdToBayNode(m.to_slot_id));
-                            }}
-                            className={`cursor-pointer ${
-                              isFoc ? "bg-teal-50/70" : "hover:bg-zinc-50"
-                            }`}
-                          >
-                            <td className="py-1.5 px-2 font-semibold text-zinc-900">
-                              {m.sku_id}
-                            </td>
-                            <td className="py-1.5 px-2 text-zinc-600">
-                              {m.from_slot_id} → {m.to_slot_id}
-                              {lFrom && lTo && lFrom !== lTo && (
-                                <span className="ml-1.5 px-1 py-0.2 rounded bg-zinc-100 text-zinc-700 text-[9.5px]">
-                                  {lFrom}→{lTo}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-1.5 px-2 text-right text-teal-700 font-semibold">
-                              +{m.projected_horizon_saving.toFixed(1)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {approvedMoves.length === 0 && (
-                        <tr>
-                          <td colSpan={3} className="py-6 text-center text-zinc-400 font-sans">
-                            No relocations needed on Night {currentFrame.night_day}.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
+                <div className="mt-1 flex items-baseline justify-between gap-2">
+                  <span className="text-xl font-bold font-mono text-teal-800">
+                    {operationalImpact.savedKm.toFixed(2)} km
+                  </span>
+                  <span className="text-xs font-mono font-semibold text-zinc-700">
+                    ~{operationalImpact.savedMin.toFixed(0)} min
+                  </span>
                 </div>
-              )}
+                <div className="text-[10.5px] text-zinc-400 mt-1">
+                  Simulated across {operationalImpact.orders} orders @ {pickerSpeedMps} m/s
+                </div>
+              </div>
+
+              <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+                <div className="text-[11px] font-medium text-zinc-500">
+                  Perishables in Prime Zone
+                </div>
+                <div className="mt-1 flex items-baseline justify-between gap-2">
+                  <span className="text-xl font-bold font-mono text-zinc-900">
+                    {currentFrame.metrics.perishable_golden_morphoslot_pct.toFixed(1)}%
+                  </span>
+                  <span className="text-xs font-mono font-semibold text-teal-700">
+                    +{operationalImpact.perishGainPts.toFixed(1)} pts
+                  </span>
+                </div>
+                <div className="text-[10.5px] text-zinc-400 mt-1">
+                  {currentFrame.metrics.zone_violations} cold-room / weight violations
+                </div>
+              </div>
+
+              <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+                <div className="text-[11px] font-medium text-zinc-500">
+                  Forklift Budget &amp; Aisle Balance
+                </div>
+                <div className="mt-1 flex items-baseline justify-between gap-2">
+                  <span className="text-xl font-bold font-mono text-zinc-900">
+                    {currentFrame.metrics.moves_used}/{timeline.metadata.move_budget}
+                  </span>
+                  <span
+                    className={`text-xs font-semibold ${
+                      operationalImpact.balance.tone === "good"
+                        ? "text-teal-700"
+                        : operationalImpact.balance.tone === "moderate"
+                        ? "text-amber-700"
+                        : "text-red-700"
+                    }`}
+                  >
+                    {operationalImpact.balance.label}
+                  </span>
+                </div>
+                <div className="text-[10.5px] text-zinc-400 mt-1">
+                  Aisle concentration Gini: {currentFrame.metrics.aisle_gini_morphoslot.toFixed(3)}
+                </div>
+              </div>
             </div>
+          )}
+
+          {/* Lower Split: Interactive Trajectory Chart + Actionable Bay Inspector */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <TrajectoryChartPanel
+              trajectorySeries={trajectorySeries}
+              chartMetric={chartMetric}
+              onChartMetricChange={setChartMetric}
+              numNights={timeline.metadata.num_nights}
+              seasonalFlipNight={timeline.metadata.seasonal_flip_night}
+              currentNight={currentFrame.night_day}
+              onSelectNight={(n) => {
+                setIsPlaying(false);
+                setNightIdx(Math.max(0, Math.min(timeline.frames.length - 1, n - 1)));
+              }}
+            />
+
+            <BayInspectorPanel
+              timeline={timeline}
+              currentFrame={currentFrame}
+              selectedBayId={selectedBayId}
+              selectedBayNode={selectedBayNode}
+              selectedBayCost={selectedBayCost}
+              selectedBayHot={selectedBayHot}
+              selectedBayOcc={selectedBayOcc}
+              layoutCompare={layoutCompare}
+              blockedAisles={params.blocked_aisles}
+              approvedMoves={approvedMoves}
+              focusedMoveSeq={focusedMoveSeq}
+              inspectorTab={inspectorTab}
+              onInspectorTabChange={setInspectorTab}
+              onSelectBayAndFocus={handleSelectBayAndFocus}
+              onFocusMove={handleFocusMove}
+              onToggleAisleBlock={toggleAisleBlock}
+            />
           </div>
         </div>
       )}
@@ -2104,13 +1244,15 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
           MODE 2: SYNCHRONIZED BEFORE-VS-AFTER S-SHAPE PICKER RACE
          ===================================================================== */}
       {timeline && simMode === "race" && activeOrder && (
-        <div className="space-y-5">
-          {/* Clean Order Selector & Comparison Strip */}
+        <div className="space-y-4">
+          {/* Order Selector & Race Transport Bar */}
           <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               {/* Order Dropdown + Prev/Next */}
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-zinc-900">Order</span>
+                <span className="text-xs font-semibold text-zinc-900">
+                  Customer Order
+                </span>
                 <button
                   type="button"
                   aria-label="Previous order"
@@ -2119,6 +1261,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                     setSelectedOrderIdx((i) => Math.max(0, i - 1));
                     setRacePlaying(false);
                     setRaceTimeSec(0);
+                    setHighlightedSkuId(null);
                   }}
                   className="p-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
                 >
@@ -2131,14 +1274,15 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                     setSelectedOrderIdx(Number(e.target.value));
                     setRacePlaying(false);
                     setRaceTimeSec(0);
+                    setHighlightedSkuId(null);
                   }}
                   className="border border-zinc-200 bg-zinc-50 rounded-md px-2.5 py-1.5 text-xs font-mono font-semibold text-zinc-900 focus:outline-none"
                 >
                   {timeline.sample_orders.map((ord, idx) => (
                     <option key={ord.order_id} value={idx}>
-                      {ord.order_id} · {ord.sku_count} SKUs (
+                      {ord.order_id} · {ord.sku_count} items (
                       {ord.distance_saved_m >= 0
-                        ? `-${ord.distance_saved_m.toFixed(0)}m`
+                        ? `saved ${ord.distance_saved_m.toFixed(0)}m`
                         : `+${Math.abs(ord.distance_saved_m).toFixed(0)}m`}
                       )
                     </option>
@@ -2154,6 +1298,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                     );
                     setRacePlaying(false);
                     setRaceTimeSec(0);
+                    setHighlightedSkuId(null);
                   }}
                   className="p-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
                 >
@@ -2161,7 +1306,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                 </button>
               </div>
 
-              {/* Clean Comparison Summary */}
+              {/* Plain-English Comparison Summary */}
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <span className="text-zinc-500">
                   Static ABC:{" "}
@@ -2239,7 +1384,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
 
             {/* Race Progress Scrubber */}
             <div className="flex items-center gap-3 pt-1">
-              <span className="text-[11px] font-mono text-zinc-500 w-20">
+              <span className="text-[11px] font-mono text-zinc-500 w-24">
                 {raceTimeSec.toFixed(0)}s / {raceTotals.maxSec.toFixed(0)}s
               </span>
               <input
@@ -2255,224 +1400,93 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                 }}
                 className="morpho-slider flex-1"
               />
-              <span className="hidden sm:inline text-[11px] text-zinc-400">
-                {PICKER_SPEED_MPS} m/s · Fixed 2-Block S-Shape
+              <span className="hidden sm:inline text-[11px] text-zinc-500">
+                Walking speed {pickerSpeedMps} m/s · Fixed 2-Block S-Shape route
               </span>
             </div>
           </section>
 
-          {/* Split-Screen Viewports */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {(
-              [
-                {
-                  title: "Baseline · Static ABC Layout",
-                  route: activeOrder.static_route,
-                  durationSec: raceTotals.staticSec,
-                  accentColor: "#A1A1AA",
-                  isMorpho: false,
-                },
-                {
-                  title: "Optimized · MORPHOSLOT Layout",
-                  route: activeOrder.morphoslot_route,
-                  durationSec: raceTotals.morphSec,
-                  accentColor: "#2DD4BF",
-                  isMorpho: true,
-                },
-              ] as const
-            ).map((pane) => {
-              const progress = Math.min(1, raceTimeSec / Math.max(pane.durationSec, 0.1));
-              const walkedM = progress * pane.route.distance_m;
-              const finished = progress >= 0.999;
-              const picker = samplePolylineAt(pane.route.waypoints, progress);
-              const collectedCount = pane.route.stops.filter(
-                (st) => st.cum_dist_ratio <= progress + 1e-4
-              ).length;
+          {/* Split-Screen Canvas Race */}
+          <OrderRaceCanvas
+            order={activeOrder}
+            blockedAisles={params.blocked_aisles}
+            raceTimeSec={raceTimeSec}
+            pickerSpeedMps={pickerSpeedMps}
+            highlightedSkuId={highlightedSkuId}
+          />
 
-              return (
-                <div
-                  key={pane.title}
-                  className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden"
-                >
-                  <div className="px-4 py-2.5 border-b border-zinc-200 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          pane.isMorpho ? "bg-teal-700" : "bg-zinc-400"
-                        }`}
-                      />
-                      <span className="text-xs font-semibold text-zinc-900">
-                        {pane.title}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 text-xs font-mono">
-                      <span className="text-zinc-600">
-                        {collectedCount}/{pane.route.stops.length} picks
-                      </span>
-                      <span
-                        className={`font-bold ${
-                          pane.isMorpho ? "text-teal-700" : "text-zinc-900"
-                        }`}
-                      >
-                        {walkedM.toFixed(1)} / {pane.route.distance_m.toFixed(1)} m
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                          finished
-                            ? pane.isMorpho
-                              ? "bg-teal-50 text-teal-800 border border-teal-200"
-                              : "bg-zinc-100 text-zinc-700 border border-zinc-200"
-                            : "bg-zinc-50 text-zinc-500 border border-zinc-200"
-                        }`}
-                      >
-                        {finished ? "Dock Returned" : "Picking"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="bg-[#12151B]">
-                    <svg
-                      viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-                      className="w-full h-auto block select-none"
-                    >
-                      <RaceFloorBackdrop blockedAisles={params.blocked_aisles} />
-
-                      <polyline
-                        points={pane.route.waypoints
-                          .map(([wx, wy]) => `${sx(wx)},${sy(wy)}`)
-                          .join(" ")}
-                        fill="none"
-                        stroke="rgba(255,255,255,0.22)"
-                        strokeWidth={1.8}
-                        strokeDasharray="4 3"
-                      />
-
-                      {picker.completed.length > 1 && (
-                        <polyline
-                          points={picker.completed
-                            .map(([wx, wy]) => `${sx(wx)},${sy(wy)}`)
-                            .join(" ")}
-                          fill="none"
-                          stroke={pane.accentColor}
-                          strokeWidth={2.8}
-                          strokeLinejoin="round"
-                          strokeLinecap="round"
-                        />
-                      )}
-
-                      <rect
-                        x={sx(50) - 24}
-                        y={sy(0) - 8}
-                        width={48}
-                        height={16}
-                        rx={3}
-                        fill="#181C24"
-                        stroke={pane.accentColor}
-                        strokeWidth={1.2}
-                      />
-                      <text
-                        x={sx(50)}
-                        y={sy(0) + 3}
-                        textAnchor="middle"
-                        fill="#F4F4F5"
-                        className="text-[8px] font-mono font-bold"
-                      >
-                        DOCK
-                      </text>
-
-                      {pane.route.stops.map((st) => {
-                        const picked = st.cum_dist_ratio <= progress + 1e-4;
-                        return (
-                          <g key={`${st.seq}-${st.slot_id}`}>
-                            <circle
-                              cx={sx(st.x_m)}
-                              cy={sy(st.y_m)}
-                              r={picked ? 5.5 : 4.2}
-                              fill={picked ? pane.accentColor : "#1E242E"}
-                              stroke={picked ? "#FFFFFF" : pane.accentColor}
-                              strokeWidth={1.3}
-                            />
-                            <text
-                              x={sx(st.x_m) + 8}
-                              y={sy(st.y_m) + 3}
-                              fill={picked ? "#F4F4F5" : "#A1A1AA"}
-                              className="text-[7.5px] font-mono"
-                            >
-                              #{st.seq} {st.level}
-                            </text>
-                          </g>
-                        );
-                      })}
-
-                      <g transform={`translate(${sx(picker.x)}, ${sy(picker.y)})`}>
-                        <circle
-                          r={9}
-                          fill={
-                            pane.isMorpho
-                              ? "rgba(45,212,191,0.22)"
-                              : "rgba(161,161,170,0.2)"
-                          }
-                        />
-                        <circle
-                          r={5}
-                          fill={pane.accentColor}
-                          stroke="#FFFFFF"
-                          strokeWidth={1.5}
-                        />
-                      </g>
-                    </svg>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* SKU-by-SKU Relocation Comparison Table */}
+          {/* Interactive SKU-by-SKU Relocation Comparison Table */}
           <section className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-              <h3 className="text-xs font-semibold text-zinc-900">
-                Order {activeOrder.order_id} · Slot Assignment Comparison ({activeOrder.relocated_sku_count}/{activeOrder.sku_count} relocated)
-              </h3>
-              <span className="text-[11px] text-zinc-500">
-                Simulated deterministic S-shape traversal from aggregate slot assignments (no worker tracking).
+              <div>
+                <h3 className="text-xs font-semibold text-zinc-900">
+                  Order {activeOrder.order_id} · Where Each Item Was Picked (
+                  {activeOrder.relocated_sku_count}/{activeOrder.sku_count} relocated)
+                </h3>
+                <p className="text-[11px] text-zinc-500">
+                  Hover or click any row to spotlight that SKU on both warehouse maps above.
+                </p>
+              </div>
+              <span className="text-[11px] text-zinc-400">
+                Aggregate slot simulation · no worker tracking
               </span>
             </div>
+
             <div className="overflow-x-auto border border-zinc-200 rounded-md">
               <table className="w-full text-xs text-left">
                 <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
                   <tr>
                     <th className="py-2 px-3">SKU</th>
-                    <th className="py-2 px-3">Zone Lock Z_s</th>
+                    <th className="py-2 px-3">Storage Rule</th>
                     <th className="py-2 px-3">Static ABC Slot</th>
                     <th className="py-2 px-3">MORPHOSLOT Slot</th>
-                    <th className="py-2 px-3 text-right">Status</th>
+                    <th className="py-2 px-3 text-right">Change</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100 font-mono">
-                  {activeOrder.sku_comparison.map((row) => (
-                    <tr key={row.sku_id} className="hover:bg-zinc-50">
-                      <td className="py-1.5 px-3 font-semibold text-zinc-900">
-                        {row.sku_id}
-                      </td>
-                      <td className="py-1.5 px-3 text-zinc-600 font-sans">
-                        {row.temp_zone}
-                        {row.expiry_sensitive ? " · Expiry" : ""}
-                      </td>
-                      <td className="py-1.5 px-3 text-zinc-600">{row.static_slot_id}</td>
-                      <td className="py-1.5 px-3 text-zinc-900 font-semibold">
-                        {row.morph_slot_id}
-                      </td>
-                      <td className="py-1.5 px-3 text-right font-sans">
-                        {row.relocated ? (
-                          <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10.5px] font-semibold">
-                            Relocated ({row.static_level}→{row.morph_level})
-                          </span>
-                        ) : (
-                          <span className="text-zinc-400 text-[11px]">Unchanged</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {activeOrder.sku_comparison.map((row) => {
+                    const isSpot = highlightedSkuId === row.sku_id;
+                    return (
+                      <tr
+                        key={row.sku_id}
+                        onMouseEnter={() => setHighlightedSkuId(row.sku_id)}
+                        onMouseLeave={() => setHighlightedSkuId(null)}
+                        onClick={() =>
+                          setHighlightedSkuId((prev) =>
+                            prev === row.sku_id ? null : row.sku_id
+                          )
+                        }
+                        className={`cursor-pointer transition-colors ${
+                          isSpot ? "bg-amber-50/90" : "hover:bg-zinc-50"
+                        }`}
+                      >
+                        <td className="py-1.5 px-3 font-semibold text-zinc-900">
+                          {row.sku_id}
+                        </td>
+                        <td className="py-1.5 px-3 text-zinc-600 font-sans">
+                          {row.temp_zone === "CHILLED" ? "Cold Room" : "Ambient"}
+                          {row.expiry_sensitive ? " · Expiry" : ""}
+                        </td>
+                        <td className="py-1.5 px-3 text-zinc-600">
+                          {row.static_slot_id}
+                        </td>
+                        <td className="py-1.5 px-3 text-zinc-900 font-semibold">
+                          {row.morph_slot_id}
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-sans">
+                          {row.relocated ? (
+                            <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10.5px] font-semibold">
+                              Relocated ({row.static_level}→{row.morph_level})
+                            </span>
+                          ) : (
+                            <span className="text-zinc-400 text-[11px]">
+                              Unchanged
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

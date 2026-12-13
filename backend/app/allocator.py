@@ -182,34 +182,63 @@ def allocate_slotting_moves(
     locked_skus: Set[str] = set()
     locked_slots: Set[str] = set()
 
+    # Pre-compute sorted candidate pools outside the greedy loop (locked items are skipped inline)
+    all_empty_slots = sorted(
+        [
+            slid
+            for slid, occ in slot_to_sku.items()
+            if occ == "" and slot_info[slid]["aisle_num"] not in blocked_set
+        ],
+        key=lambda s: slot_info[s]["cost"],
+    )
+    cand_skus_base = [
+        sid for sid in sku_to_slot.keys() if sku_info[sid]["demand"] > 0
+    ]
+    active_skus_base = [
+        sid
+        for sid in sku_to_slot.keys()
+        if slot_info[sku_to_slot[sid]]["aisle_num"] not in blocked_set
+    ]
+    skus_a_ranked = sorted(
+        [s for s in active_skus_base if sku_info[s]["demand"] > 0],
+        key=lambda s: sku_info[s]["demand"] * slot_info[sku_to_slot[s]]["cost"],
+        reverse=True,
+    )[: 300 + remaining_budget * 2]
+    skus_b_by_zone_base = {
+        "CHILLED": sorted(
+            [s for s in active_skus_base if sku_info[s]["temp_zone"] == "CHILLED"],
+            key=lambda s: slot_info[sku_to_slot[s]]["cost"],
+        ),
+        "AMBIENT": sorted(
+            [s for s in active_skus_base if sku_info[s]["temp_zone"] != "CHILLED"],
+            key=lambda s: slot_info[sku_to_slot[s]]["cost"],
+        ),
+    }
+
     raw_moves: List[dict] = []
 
     while remaining_budget >= 1:
         best_net_gain = 0.0
         best_action = None
 
-        # Pre-sort available empty slots ascending by C_l (skip blocked aisles as destinations)
-        empty_slots = sorted(
-            [
-                slid
-                for slid, occ in slot_to_sku.items()
-                if occ == ""
-                and slid not in locked_slots
-                and slot_info[slid]["aisle_num"] not in blocked_set
-            ],
-            key=lambda s: slot_info[s]["cost"],
-        )
+        # Available empty slots remain sorted ascending by C_l
+        empty_slots = [slid for slid in all_empty_slots if slid not in locked_slots]
 
         # 1. Best Single Move (SKU A -> empty bay l, 1 move)
         if empty_slots and remaining_budget >= 1:
-            # Scan highest opportunity SKUs first: demand * cur_cost descending
-            cand_skus = [
-                sid for sid in sku_to_slot.keys() if sid not in locked_skus and sku_info[sid]["demand"] > 0
-            ]
-            for sid in cand_skus:
+            min_empty_cost = slot_info[empty_slots[0]]["cost"]
+            for sid in cand_skus_base:
+                if sid in locked_skus:
+                    continue
                 s_data = sku_info[sid]
                 cur_sl = sku_to_slot[sid]
                 cur_cost = slot_info[cur_sl]["cost"]
+                if (
+                    cur_cost <= min_empty_cost
+                    or H * s_data["demand"] * (cur_cost - min_empty_cost) - threshold_1
+                    <= best_net_gain
+                ):
+                    continue
                 for tgt_sl in empty_slots:
                     tgt_data = slot_info[tgt_sl]
                     if tgt_data["cost"] >= cur_cost:
@@ -231,29 +260,13 @@ def allocate_slotting_moves(
 
         # 2. Best Pairwise Swap (SKU A <-> SKU B, 2 moves)
         if remaining_budget >= 2:
-            active_skus = [
-                sid
-                for sid in sku_to_slot.keys()
-                if sid not in locked_skus
-                and slot_info[sku_to_slot[sid]]["aisle_num"] not in blocked_set
-            ]
-            # Potential movers A: high demand in costlier bays
-            skus_a = sorted(
-                [s for s in active_skus if sku_info[s]["demand"] > 0],
-                key=lambda s: sku_info[s]["demand"] * slot_info[sku_to_slot[s]]["cost"],
-                reverse=True,
-            )[:300]
-            # Potential partners B: sitting in low-cost bays
-            skus_b_by_zone = {
-                "CHILLED": sorted(
-                    [s for s in active_skus if sku_info[s]["temp_zone"] == "CHILLED"],
-                    key=lambda s: slot_info[sku_to_slot[s]]["cost"],
-                ),
-                "AMBIENT": sorted(
-                    [s for s in active_skus if sku_info[s]["temp_zone"] != "CHILLED"],
-                    key=lambda s: slot_info[sku_to_slot[s]]["cost"],
-                ),
-            }
+            # Potential movers A: top 300 unlocked high demand in costlier bays
+            skus_a: List[str] = []
+            for s in skus_a_ranked:
+                if s not in locked_skus:
+                    skus_a.append(s)
+                    if len(skus_a) >= 300:
+                        break
 
             for sid_a in skus_a:
                 a_data = sku_info[sid_a]
@@ -262,9 +275,11 @@ def allocate_slotting_moves(
                 cost_a = sl_a_data["cost"]
                 f_a = a_data["demand"]
 
-                pool_b = skus_b_by_zone["CHILLED" if a_data["temp_zone"] == "CHILLED" else "AMBIENT"]
+                pool_b = skus_b_by_zone_base[
+                    "CHILLED" if a_data["temp_zone"] == "CHILLED" else "AMBIENT"
+                ]
                 for sid_b in pool_b:
-                    if sid_b == sid_a:
+                    if sid_b == sid_a or sid_b in locked_skus:
                         continue
                     sl_b = sku_to_slot[sid_b]
                     sl_b_data = slot_info[sl_b]

@@ -18,6 +18,7 @@ import networkx as nx
 import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -107,6 +108,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 BENCHMARK_PATH = DATA_DIR / "benchmark_results.json"
@@ -629,6 +631,30 @@ def _run_timeline_simulation(
     coi_slots = batch.slot_master.copy()
     morph_slots = batch.slot_master.copy()
 
+    # Pre-slice clean orders by night_day once for fast per-night evaluation
+    empty_orders_df = sc.clean_order_lines.iloc[0:0]
+    orders_by_night: Dict[int, pd.DataFrame] = {
+        int(n): grp for n, grp in sc.clean_order_lines.groupby("night_day", sort=False)
+    }
+    order_count_by_night: Dict[int, int] = {
+        n: int(grp.groupby(["shift_id", "order_id"], sort=False).ngroups)
+        for n, grp in orders_by_night.items()
+    }
+
+    # Pre-index static slot assignments once for O(N) static_bay_level_hot calculation
+    lvl_map = {"G": 0, "M": 1, "H": 2}
+    static_occ_rows = static_slots[static_slots["current_sku_id"] != ""]
+    static_occ_indices: List[Tuple[int, int, str]] = []
+    for bnid, lvl, sid in zip(
+        static_occ_rows["bay_node_id"].astype(str).tolist(),
+        static_occ_rows["level"].astype(str).tolist(),
+        static_occ_rows["current_sku_id"].astype(str).tolist(),
+    ):
+        b_i = bay_idx_map.get(bnid)
+        l_i = lvl_map.get(lvl)
+        if b_i is not None and l_i is not None:
+            static_occ_indices.append((b_i, l_i, sid))
+
     q0_cal = None
     cumulative_moves = 0
     frames = []
@@ -678,14 +704,15 @@ def _run_timeline_simulation(
         )
         coi_slots = coi_alloc.updated_slot_master
 
-        mean_static, _, gini_static = evaluate_orders_sshape(
-            sc.clean_order_lines, static_slots, wh.layout, night, blocked_aisles=blocked_tuple
+        night_orders = orders_by_night.get(night, empty_orders_df)
+        mean_static, tot_static, gini_static = evaluate_orders_sshape(
+            night_orders, static_slots, wh.layout, night, blocked_aisles=blocked_tuple
         )
         mean_coi, _, _ = evaluate_orders_sshape(
-            sc.clean_order_lines, coi_slots, wh.layout, night, blocked_aisles=blocked_tuple
+            night_orders, coi_slots, wh.layout, night, blocked_aisles=blocked_tuple
         )
-        mean_morph, _, gini_morph = evaluate_orders_sshape(
-            sc.clean_order_lines, morph_slots, wh.layout, night, blocked_aisles=blocked_tuple
+        mean_morph, tot_morph, gini_morph = evaluate_orders_sshape(
+            night_orders, morph_slots, wh.layout, night, blocked_aisles=blocked_tuple
         )
 
         perish_static = compute_perishable_golden_share(
@@ -694,12 +721,11 @@ def _run_timeline_simulation(
         perish_morph = compute_perishable_golden_share(
             batch.sku_master, morph_slots, slot_costs, demand.sku_demand_eff
         )
-        viol = verify_layout_constraints(batch.sku_master, morph_slots)
+        viol = morph_alloc.zone_violations
 
         # Per-bay vertical tier velocity & occupancy (G, M, H) for 2.5D rack view
         level_hot = [[0.0, 0.0, 0.0] for _ in bay_ids]
         level_occ = [[0, 0, 0] for _ in bay_ids]
-        lvl_map = {"G": 0, "M": 1, "H": 2}
         occ_rows = morph_slots[morph_slots["current_sku_id"] != ""]
         for bnid, lvl, sid in zip(
             occ_rows["bay_node_id"].astype(str).tolist(),
@@ -712,8 +738,15 @@ def _run_timeline_simulation(
                 level_occ[b_i][l_i] += 1
                 level_hot[b_i][l_i] += float(demand.sku_demand_eff.get(sid, 0.0))
 
+        static_level_hot = [[0.0, 0.0, 0.0] for _ in bay_ids]
+        for b_i, l_i, sid in static_occ_indices:
+            static_level_hot[b_i][l_i] += float(demand.sku_demand_eff.get(sid, 0.0))
+
         level_hot_rounded = [
             [round(v[0], 2), round(v[1], 2), round(v[2], 2)] for v in level_hot
+        ]
+        static_level_hot_rounded = [
+            [round(v[0], 1), round(v[1], 1), round(v[2], 1)] for v in static_level_hot
         ]
 
         top_fams = [
@@ -738,12 +771,16 @@ def _run_timeline_simulation(
                     round(float(phys_res.edge_resistances[ek]), 3) for ek in edge_pairs
                 ],
                 "bay_level_hot": level_hot_rounded,
+                "static_bay_level_hot": static_level_hot_rounded,
                 "bay_level_occ": level_occ,
                 "moves": [m.model_dump() for m in morph_alloc.moves],
                 "metrics": {
                     "static_abc_distance_m": round(mean_static, 2),
                     "coi_distance_m": round(mean_coi, 2),
                     "morphoslot_distance_m": round(mean_morph, 2),
+                    "total_static_distance_m": round(tot_static, 1),
+                    "total_morphoslot_distance_m": round(tot_morph, 1),
+                    "order_count": order_count_by_night.get(night, 0),
                     "aisle_gini_static": round(gini_static, 4),
                     "aisle_gini_morphoslot": round(gini_morph, 4),
                     "perishable_golden_static_pct": round(perish_static, 2),
@@ -856,31 +893,36 @@ def _run_timeline_simulation(
                 seen_ids.add(item["order_id"])
                 sample_orders.append(item)
 
-    # Final night per-bay 3-tier rack inventory (top 4 SKUs per level by eff_picks)
-    bay_inventory_final: Dict[str, Dict[str, List[dict]]] = {
-        b: {"G": [], "M": [], "H": []} for b in bay_ids
-    }
-    occ_final = morph_slots[morph_slots["current_sku_id"] != ""]
-    for row in occ_final.itertuples(index=False):
-        bnid = str(row.bay_node_id)
-        lvl = str(row.level)
-        sid = str(row.current_sku_id)
-        if bnid in bay_inventory_final and lvl in ("G", "M", "H"):
-            meta = sku_meta.get(sid, {})
-            bay_inventory_final[bnid][lvl].append(
-                {
-                    "slot_id": str(row.slot_id),
-                    "sku_id": sid,
-                    "family_id": meta.get("family_id", ""),
-                    "temp_zone": meta.get("temp_zone", "AMBIENT"),
-                    "expiry_sensitive": bool(meta.get("expiry_sensitive", False)),
-                    "eff_picks": round(float(last_demand_eff.get(sid, 0.0)), 2),
-                }
-            )
-    for bnid, tiers in bay_inventory_final.items():
-        for lvl in ("G", "M", "H"):
-            tiers[lvl].sort(key=lambda item: -item["eff_picks"])
-            tiers[lvl] = tiers[lvl][:4]
+    # Final-night & initial Static ABC per-bay 3-tier rack inventory (top 4 SKUs per level by eff_picks)
+    def _build_bay_inventory(df: pd.DataFrame) -> Dict[str, Dict[str, List[dict]]]:
+        inv: Dict[str, Dict[str, List[dict]]] = {
+            b: {"G": [], "M": [], "H": []} for b in bay_ids
+        }
+        occ = df[df["current_sku_id"] != ""]
+        for row in occ.itertuples(index=False):
+            bnid = str(row.bay_node_id)
+            lvl = str(row.level)
+            sid = str(row.current_sku_id)
+            if bnid in inv and lvl in ("G", "M", "H"):
+                meta = sku_meta.get(sid, {})
+                inv[bnid][lvl].append(
+                    {
+                        "slot_id": str(row.slot_id),
+                        "sku_id": sid,
+                        "family_id": meta.get("family_id", ""),
+                        "temp_zone": meta.get("temp_zone", "AMBIENT"),
+                        "expiry_sensitive": bool(meta.get("expiry_sensitive", False)),
+                        "eff_picks": round(float(last_demand_eff.get(sid, 0.0)), 2),
+                    }
+                )
+        for tiers in inv.values():
+            for lvl in ("G", "M", "H"):
+                tiers[lvl].sort(key=lambda item: -item["eff_picks"])
+                tiers[lvl] = tiers[lvl][:4]
+        return inv
+
+    bay_inventory_final = _build_bay_inventory(morph_slots)
+    bay_inventory_initial = _build_bay_inventory(static_slots)
 
     return {
         "data_source": "SYNTHETIC_CALIBRATED_GENERATOR",
@@ -902,6 +944,7 @@ def _run_timeline_simulation(
         "frames": frames,
         "sample_orders": sample_orders,
         "bay_inventory_final": bay_inventory_final,
+        "bay_inventory_initial": bay_inventory_initial,
     }
 
 

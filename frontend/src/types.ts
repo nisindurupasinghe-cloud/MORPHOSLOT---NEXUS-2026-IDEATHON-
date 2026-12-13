@@ -301,6 +301,9 @@ export interface TimelineFrameMetrics {
   static_abc_distance_m: number;
   coi_distance_m: number;
   morphoslot_distance_m: number;
+  total_static_distance_m?: number;
+  total_morphoslot_distance_m?: number;
+  order_count?: number;
   aisle_gini_static: number;
   aisle_gini_morphoslot: number;
   perishable_golden_static_pct: number;
@@ -321,6 +324,7 @@ export interface TimelineFrame {
   edge_fluxes: number[];
   edge_resistances: number[];
   bay_level_hot: [number, number, number][];
+  static_bay_level_hot?: [number, number, number][];
   bay_level_occ: [number, number, number][];
   moves: SlottingMove[];
   metrics: TimelineFrameMetrics;
@@ -401,4 +405,5 @@ export interface TimelineSimResponse {
   frames: TimelineFrame[];
   sample_orders: SampleOrderRace[];
   bay_inventory_final: Record<string, { G: BayShelfSlot[]; M: BayShelfSlot[]; H: BayShelfSlot[] }>;
+  bay_inventory_initial?: Record<string, { G: BayShelfSlot[]; M: BayShelfSlot[]; H: BayShelfSlot[] }>;
 }
