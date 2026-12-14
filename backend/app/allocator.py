@@ -339,6 +339,10 @@ def allocate_slotting_moves(
                     "projected_horizon_saving": round(float(best_net_gain), 4),
                     "zone_check_passed": True,
                     "approved": True,
+                    "sku_temp_zone": sku_info[sid_a]["temp_zone"],
+                    "sku_weight_kg": round(float(sku_info[sid_a]["wt"]), 1),
+                    "to_max_weight_kg": round(float(slot_info[sl_tgt]["max_wt"]), 1),
+                    "to_zone_type": slot_info[sl_tgt]["zone_type"],
                 }
             )
         else:
@@ -362,6 +366,10 @@ def allocate_slotting_moves(
                     "projected_horizon_saving": round(float(best_net_gain), 4),
                     "zone_check_passed": True,
                     "approved": True,
+                    "sku_temp_zone": sku_info[sid_a]["temp_zone"],
+                    "sku_weight_kg": round(float(sku_info[sid_a]["wt"]), 1),
+                    "to_max_weight_kg": round(float(slot_info[sl_tgt]["max_wt"]), 1),
+                    "to_zone_type": slot_info[sl_tgt]["zone_type"],
                 }
             )
 
@@ -380,7 +388,7 @@ def allocate_slotting_moves(
     net_gain = obj_before - obj_after_total
 
     moves_df = (
-        pd.DataFrame([m.model_dump() for m in moves])
+        pd.DataFrame([m.model_dump() for m in moves])[SLOTTING_MOVES_COLUMNS]
         if moves
         else pd.DataFrame(columns=SLOTTING_MOVES_COLUMNS)
     )

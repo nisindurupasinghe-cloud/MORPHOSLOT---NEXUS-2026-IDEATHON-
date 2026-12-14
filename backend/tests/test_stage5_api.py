@@ -45,6 +45,8 @@ def test_simulate_live_and_supervisor_overrides() -> None:
     assert data["kpis_after"]["flow_conservation_error"] < 1e-9
     assert len(data["graph_nodes"]) == 301
     assert len(data["moves"]) > 0
+    assert data["moves"][0]["sku_weight_kg"] is not None
+    assert data["moves"][0]["to_max_weight_kg"] is not None
 
     first_seq = data["moves"][0]["move_seq"]
     orig_moves_used = data["kpis_after"]["moves_used"]
@@ -131,6 +133,7 @@ def test_simulate_timeline_and_sshape_race_endpoint() -> None:
     assert r_tl.status_code == 200
     body = r_tl.json()
     assert body["data_source"] == "SYNTHETIC_CALIBRATED_GENERATOR"
+    assert body["metadata"]["picker_speed_mps"] == 1.2
     assert len(body["frames"]) == 10
     assert len(body["layout"]["bay_node_ids"]) == 240
     assert len(body["layout"]["nodes"]) == 301

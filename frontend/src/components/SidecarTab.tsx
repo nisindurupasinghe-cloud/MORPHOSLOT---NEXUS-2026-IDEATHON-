@@ -920,6 +920,18 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
       {/* Main Telemetry & Interactive Map */}
       {simData && (
         <>
+          {/* Scope Reconciliation Subtitle */}
+          <div className="text-[11px] text-zinc-500 flex flex-wrap items-center justify-between gap-2 px-0.5 tabular-nums">
+            <span>
+              {simData.data_source === "USER_UPLOADED_CSV"
+                ? `Uploaded WMS CSV · Night ${simData.target_night} (1 cycle · M = ${simData.kpis_after.move_budget})`
+                : `Single-night snapshot · Seed ${params.seed} · ${params.num_skus.toLocaleString()} SKUs · Night ${simData.target_night} (${params.orders_per_night} ord/n · 1 cycle · M = ${simData.kpis_after.move_budget})`}
+            </span>
+            <span className="text-zinc-400">
+              Full 30-seed paired averages in Benchmarks
+            </span>
+          </div>
+
           {/* 4 Clean Headline KPI Cards */}
           <section
             aria-label="Key performance indicators"
@@ -993,7 +1005,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                   />
                 </div>
                 <div className="text-[11px] text-zinc-500">
-                  {swapCount} swaps · {singleCount} single moves
+                  {swapCount} {swapCount === 1 ? "swap" : "swaps"} · {singleCount}{" "}
+                  {singleCount === 1 ? "single move" : "single moves"}
                 </div>
               </div>
             </div>
@@ -1043,7 +1056,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 }`}
               >
                 <CheckCircle2 className="w-5 h-5 shrink-0" />
-                {simData.kpis_after.zone_violations} violations
+                {simData.kpis_after.zone_violations}{" "}
+                {simData.kpis_after.zone_violations === 1
+                  ? "violation"
+                  : "violations"}
               </div>
               <div className="text-[11px] text-zinc-500 mt-1.5">
                 {simData.ingestion_summary.quarantined_rows} bad barcodes held (
@@ -1251,6 +1267,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                         <th className="py-2 px-2">Aisle</th>
                         <th className="py-2 px-2">Type</th>
                         <th className="py-2 px-2">SKU</th>
+                        <th className="py-2 px-2">Zone / Wt</th>
                         <th className="py-2 px-2">From → To</th>
                         <th className="py-2 px-2">Partner</th>
                         <th className="py-2 px-2 text-right">Net H-Gain</th>
@@ -1305,6 +1322,42 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                             <td className="py-1.5 px-2 font-mono font-semibold text-zinc-900">
                               {m.sku_id}
                             </td>
+                            <td
+                              className="py-1.5 px-2 whitespace-nowrap"
+                              title="SKU unit weight vs. destination slot max load (Z_s verified)"
+                            >
+                              {(() => {
+                                const isChilled = m.sku_temp_zone === "CHILLED";
+                                const isBulk =
+                                  !isChilled && (m.sku_weight_kg ?? 0) > 22;
+                                const badgeClass = isChilled
+                                  ? "bg-sky-50 text-sky-800 border-sky-200"
+                                  : isBulk
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : "bg-zinc-100 text-zinc-700 border-zinc-200";
+                                const badgeLabel = isChilled
+                                  ? "Chilled"
+                                  : isBulk
+                                  ? "Bulk"
+                                  : "Std";
+                                return (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${badgeClass}`}
+                                    >
+                                      {badgeLabel}
+                                    </span>
+                                    {m.sku_weight_kg != null &&
+                                      m.to_max_weight_kg != null && (
+                                        <span className="font-mono text-[10.5px] text-zinc-500">
+                                          {m.sku_weight_kg.toFixed(1)}/
+                                          {m.to_max_weight_kg.toFixed(0)} kg
+                                        </span>
+                                      )}
+                                  </span>
+                                );
+                              })()}
+                            </td>
                             <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-700">
                               {m.from_slot_id} → {m.to_slot_id}
                             </td>
@@ -1319,7 +1372,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       })}
                       {filteredMoves.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="py-8 text-center text-zinc-500">
+                          <td colSpan={8} className="py-8 text-center text-zinc-500">
                             {simData.moves.length === 0
                               ? "No moves exceeded hysteresis threshold (λ + ε)."
                               : "No moves match current filter."}

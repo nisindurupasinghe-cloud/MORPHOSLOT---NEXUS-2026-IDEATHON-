@@ -95,6 +95,10 @@ class SlottingMove(BaseModel):
     projected_horizon_saving: float
     zone_check_passed: bool = True
     approved: bool = True
+    sku_temp_zone: Optional[str] = None
+    sku_weight_kg: Optional[float] = None
+    to_max_weight_kg: Optional[float] = None
+    to_zone_type: Optional[str] = None
 
 
 class NodeState(BaseModel):

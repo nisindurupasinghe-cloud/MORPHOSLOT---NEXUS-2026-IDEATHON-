@@ -934,7 +934,7 @@ def _run_timeline_simulation(
             "orders_per_night": orders_per_night,
             "move_budget": move_budget,
             "blocked_aisles": list(blocked_tuple),
-            "picker_speed_mps": 1.4,
+            "picker_speed_mps": alloc_cfg.picker_speed_mps,
         },
         "layout": {
             "nodes": layout_nodes,
@@ -1102,7 +1102,7 @@ def apply_overrides(req: OverrideRequest) -> dict:
     )
     moves_used = sum(m.moves_consumed for m in updated_moves if m.approved)
     moves_df = (
-        pd.DataFrame([m.model_dump() for m in updated_moves])
+        pd.DataFrame([m.model_dump() for m in updated_moves])[SLOTTING_MOVES_COLUMNS]
         if updated_moves
         else pd.DataFrame(columns=SLOTTING_MOVES_COLUMNS)
     )

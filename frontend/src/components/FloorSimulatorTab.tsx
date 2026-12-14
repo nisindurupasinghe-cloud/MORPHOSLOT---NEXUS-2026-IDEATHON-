@@ -78,6 +78,32 @@ interface TrajectoryChartPanelProps {
   onSelectNight: (nightNum: number) => void;
 }
 
+function computeNiceAxis(
+  minVal: number,
+  maxVal: number,
+  step: number,
+  clampRange?: [number, number]
+): { domain: [number, number]; ticks: number[] } {
+  const safeStep = Math.max(step, 1);
+  let lo = Math.floor(minVal / safeStep) * safeStep;
+  let hi = Math.ceil(maxVal / safeStep) * safeStep;
+  if (hi <= lo) {
+    hi = lo + safeStep;
+  }
+  if (clampRange) {
+    lo = Math.max(clampRange[0], lo);
+    hi = Math.min(clampRange[1], hi);
+    if (hi <= lo) {
+      hi = Math.min(clampRange[1], lo + safeStep);
+    }
+  }
+  const ticks: number[] = [];
+  for (let v = lo; v <= hi + 1e-9; v += safeStep) {
+    ticks.push(Number(v.toFixed(4)));
+  }
+  return { domain: [lo, hi], ticks };
+}
+
 const TrajectoryChartPanel: React.FC<TrajectoryChartPanelProps> = React.memo(
   ({
     trajectorySeries,
@@ -88,26 +114,33 @@ const TrajectoryChartPanel: React.FC<TrajectoryChartPanelProps> = React.memo(
     currentNight,
     onSelectNight,
   }) => {
-    const domain = useMemo<[number, number]>(() => {
+    const axisSpec = useMemo(() => {
       if (trajectorySeries.length === 0) {
-        return chartMetric === "walk" ? [240, 310] : [20, 100];
+        return chartMetric === "walk"
+          ? { domain: [240, 310] as [number, number], ticks: [240, 260, 280, 300, 310] }
+          : { domain: [20, 100] as [number, number], ticks: [20, 40, 60, 80, 100] };
       }
       if (chartMetric === "perishable") {
         const vals = trajectorySeries.flatMap((d) => [
           d.perish_static,
           d.perish_morph,
         ]);
-        return [
-          Math.max(0, Math.floor(Math.min(...vals) - 5)),
-          Math.min(100, Math.ceil(Math.max(...vals) + 5)),
-        ];
+        return computeNiceAxis(
+          Math.min(...vals) - 3,
+          Math.max(...vals) + 3,
+          10,
+          [0, 100]
+        );
       }
       const vals = trajectorySeries.flatMap((d) => [
         d.static_abc,
         d.coi,
         d.morphoslot,
       ]);
-      return [Math.floor(Math.min(...vals) - 4), Math.ceil(Math.max(...vals) + 4)];
+      const minV = Math.min(...vals);
+      const maxV = Math.max(...vals);
+      const step = maxV - minV < 20 ? 5 : 10;
+      return computeNiceAxis(minV - 2, maxV + 2, step);
     }, [trajectorySeries, chartMetric]);
 
     return (
@@ -170,7 +203,8 @@ const TrajectoryChartPanel: React.FC<TrajectoryChartPanelProps> = React.memo(
                 tickFormatter={(v) => `N${v}`}
               />
               <YAxis
-                domain={domain}
+                domain={axisSpec.domain}
+                ticks={axisSpec.ticks}
                 tick={{ fontSize: 11, fill: "#71717A" }}
                 unit={chartMetric === "walk" ? " m" : "%"}
                 width={54}
@@ -209,54 +243,67 @@ const TrajectoryChartPanel: React.FC<TrajectoryChartPanelProps> = React.memo(
               />
               <ReferenceLine x={currentNight} stroke="#18181B" strokeWidth={1.6} />
 
-              {chartMetric === "walk" ? (
-                <>
-                  <Line
-                    type="monotone"
-                    dataKey="static_abc"
-                    name="Static ABC"
-                    stroke="#A1A1AA"
-                    strokeDasharray="4 3"
-                    strokeWidth={1.8}
-                    dot={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="coi"
-                    name="Demand COI"
-                    stroke="#52525B"
-                    strokeWidth={1.8}
-                    dot={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="morphoslot"
-                    name="MORPHOSLOT"
-                    stroke="#0F766E"
-                    strokeWidth={2.5}
-                    dot={{ r: 2.5 }}
-                  />
-                </>
-              ) : (
-                <>
-                  <Line
-                    type="monotone"
-                    dataKey="perish_static"
-                    name="Static ABC"
-                    stroke="#A1A1AA"
-                    strokeDasharray="4 3"
-                    strokeWidth={1.8}
-                    dot={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="perish_morph"
-                    name="MORPHOSLOT"
-                    stroke="#0F766E"
-                    strokeWidth={2.5}
-                    dot={{ r: 2.5 }}
-                  />
-                </>
+              {chartMetric === "walk" && (
+                <Line
+                  key="static_abc"
+                  type="monotone"
+                  dataKey="static_abc"
+                  name="Static ABC"
+                  stroke="#A1A1AA"
+                  strokeDasharray="4 3"
+                  strokeWidth={1.8}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              )}
+              {chartMetric === "walk" && (
+                <Line
+                  key="coi"
+                  type="monotone"
+                  dataKey="coi"
+                  name="Demand COI"
+                  stroke="#52525B"
+                  strokeWidth={1.8}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              )}
+              {chartMetric === "walk" && (
+                <Line
+                  key="morphoslot"
+                  type="monotone"
+                  dataKey="morphoslot"
+                  name="MORPHOSLOT"
+                  stroke="#0F766E"
+                  strokeWidth={2.5}
+                  dot={{ r: 2.5 }}
+                  isAnimationActive={false}
+                />
+              )}
+              {chartMetric === "perishable" && (
+                <Line
+                  key="perish_static"
+                  type="monotone"
+                  dataKey="perish_static"
+                  name="Static ABC"
+                  stroke="#A1A1AA"
+                  strokeDasharray="4 3"
+                  strokeWidth={1.8}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              )}
+              {chartMetric === "perishable" && (
+                <Line
+                  key="perish_morph"
+                  type="monotone"
+                  dataKey="perish_morph"
+                  name="MORPHOSLOT"
+                  stroke="#0F766E"
+                  strokeWidth={2.5}
+                  dot={{ r: 2.5 }}
+                  isAnimationActive={false}
+                />
               )}
             </LineChart>
           </ResponsiveContainer>
@@ -1122,9 +1169,20 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
             </div>
           </div>
 
-          {/* 4-Card Practical Operational Impact Strip */}
+          {/* Scope Reconciliation Subtitle + 4-Card Practical Operational Impact Strip */}
           {operationalImpact && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="space-y-2">
+              <div className="text-[11px] text-zinc-500 flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <span>
+                  Interactive single-seed replay · Seed {timeline.metadata.seed} ·{" "}
+                  {timeline.metadata.num_skus.toLocaleString()} SKUs ·{" "}
+                  {operationalImpact.orders} orders/night @ {pickerSpeedMps} m/s
+                </span>
+                <span className="text-zinc-400">
+                  Full 4,000-SKU 30-seed medians in Benchmarks
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="bg-white rounded-lg border border-zinc-200 p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
                 <div className="text-[11px] font-medium text-zinc-500">
                   Avg Walk / Order (Night {currentFrame.night_day})
@@ -1200,6 +1258,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   Aisle concentration Gini: {currentFrame.metrics.aisle_gini_morphoslot.toFixed(3)}
                 </div>
               </div>
+            </div>
             </div>
           )}
 
@@ -1401,7 +1460,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                 className="morpho-slider flex-1"
               />
               <span className="hidden sm:inline text-[11px] text-zinc-500">
-                Walking speed {pickerSpeedMps} m/s · Fixed 2-Block S-Shape route
+                Walking speed {pickerSpeedMps} m/s · Illustrative single-order S-shape replay · full 30-seed warehouse medians in Benchmarks
               </span>
             </div>
           </section>

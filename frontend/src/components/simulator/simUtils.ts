@@ -4,7 +4,7 @@ import {
   TimelineSimResponse,
 } from "../../types";
 
-export const DEFAULT_PICKER_SPEED_MPS = 1.4;
+export const DEFAULT_PICKER_SPEED_MPS = 1.2;
 
 // Virtual coordinate space for 2.5D isometric warehouse projection
 export const ISO_BASE_W = 1060;

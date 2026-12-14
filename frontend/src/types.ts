@@ -28,6 +28,10 @@ export interface SlottingMove {
   projected_horizon_saving: number;
   zone_check_passed: boolean;
   approved: boolean;
+  sku_temp_zone?: string | null;
+  sku_weight_kg?: number | null;
+  to_max_weight_kg?: number | null;
+  to_zone_type?: string | null;
 }
 
 export interface NodeState {

@@ -155,3 +155,75 @@ def test_pulp_milp_subinstance_verification() -> None:
     assert milp_res.milp_moves_used <= 8
     assert milp_res.greedy_objective >= milp_res.milp_objective - 1e-4
     assert milp_res.optimality_gap_pct < 15.0
+
+
+def test_heavy_overweight_sku_cannot_enter_standard_ambient_aisles() -> None:
+    import pandas as pd
+    from app.warehouse_graph import is_slot_compatible
+
+    # Hard compatibility rules for standard ambient aisles (A05-A16): max 45 kg on G, 30 kg on M, 0.8 m^3
+    assert is_slot_compatible("AMBIENT", 0.5, 46.0, "AMBIENT", 0.80, 45.0) is False
+    assert is_slot_compatible("AMBIENT", 0.85, 25.0, "AMBIENT", 0.80, 45.0) is False
+    assert is_slot_compatible("AMBIENT", 0.5, 35.0, "AMBIENT", 0.80, 30.0) is False
+    assert is_slot_compatible("AMBIENT", 0.5, 35.0, "AMBIENT", 0.80, 45.0) is True
+
+    # Allocator must never move a 50 kg heavy SKU from A17-A20 into a cheap empty A09 standard rack
+    sku_master = pd.DataFrame(
+        [
+            {
+                "sku_id": "SKU-HEAVY",
+                "sku_name": "Heavy Bulk",
+                "family_id": "F24",
+                "temp_zone": "AMBIENT",
+                "expiry_sensitive": False,
+                "unit_volume_m3": 0.60,
+                "unit_weight_kg": 50.0,
+                "promo_beta": 1.0,
+            }
+        ]
+    )
+    slot_master = pd.DataFrame(
+        [
+            {
+                "slot_id": "A18-02-L-G1",
+                "bay_node_id": "B_18_02",
+                "aisle_id": "A18",
+                "aisle_num": 18,
+                "zone_type": "AMBIENT_HEAVY",
+                "level": "G",
+                "x_m": 87.5,
+                "y_m": 11.0,
+                "max_volume_m3": 1.20,
+                "max_weight_kg": 90.0,
+                "current_sku_id": "SKU-HEAVY",
+            },
+            {
+                "slot_id": "A09-01-L-G1",
+                "bay_node_id": "B_09_01",
+                "aisle_id": "A09",
+                "aisle_num": 9,
+                "zone_type": "AMBIENT",
+                "level": "G",
+                "x_m": 42.5,
+                "y_m": 5.0,
+                "max_volume_m3": 0.80,
+                "max_weight_kg": 45.0,
+                "current_sku_id": "",
+            },
+        ]
+    )
+    alloc_res = allocate_slotting_moves(
+        sku_master=sku_master,
+        slot_master=slot_master,
+        slot_costs={"A18-02-L-G1": 10.0, "A09-01-L-G1": 1.0},
+        sku_demand_eff={"SKU-HEAVY": 100.0},
+        cfg=AllocatorConfig(move_budget=10, horizon_nights=7),
+    )
+    assert alloc_res.moves_used == 0
+    assert alloc_res.zone_violations == 0
+    assert (
+        alloc_res.updated_slot_master.loc[
+            alloc_res.updated_slot_master["slot_id"] == "A18-02-L-G1", "current_sku_id"
+        ].iloc[0]
+        == "SKU-HEAVY"
+    )

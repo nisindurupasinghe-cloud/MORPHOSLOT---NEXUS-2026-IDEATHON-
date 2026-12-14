@@ -66,7 +66,7 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
           </h3>
           <ul className="space-y-2.5 text-zinc-600 leading-relaxed">
             <li className="p-2.5 rounded-md bg-zinc-50 border border-zinc-200">
-              <strong className="text-zinc-900">KPI 1 vs. KPI 4 Trade-off:</strong>{" "}
+              <strong className="text-zinc-900">KPI 1 (Walk Distance) vs. KPI 4 (Aisle Traffic Gini) Trade-off:</strong>{" "}
               Spreading picks across parallel aisles to reduce aisle congestion (lower Gini) can lengthen
               individual S-shape routes versus fixed-conductivity slotting
               {armC1 && armD ? (
@@ -107,9 +107,10 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
             <li className="p-2.5 rounded-md bg-zinc-50 border border-zinc-200">
               <strong className="text-zinc-900">Real Warehouse Rollout Needs:</strong>{" "}
               One-time calibration of actual bay coordinates, thermal/weight rules{" "}
-              <code className="font-mono">Z_s</code>, nightly CSV export/import hooks in the legacy WMS, and
+              <code className="font-mono">Z_s</code>, daily CSV export/import hooks in the legacy WMS, and
               supervisor move-cost tuning (<code className="font-mono">λ</code>,{" "}
-              <code className="font-mono">M</code>).
+              <code className="font-mono">M</code>). Real facilities can ingest daily CSVs to track demand shifts while executing physical relocations on a{" "}
+              <strong>weekly or replenishment-triggered cadence</strong> (avoiding daily disruption to worker muscle memory).
             </li>
           </ul>
         </section>

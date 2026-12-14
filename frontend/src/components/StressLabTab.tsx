@@ -76,6 +76,24 @@ function formatDeltaPct(reductionPct: number): string {
   return "0.00%";
 }
 
+function computeNiceAxis(
+  minVal: number,
+  maxVal: number,
+  step: number
+): { domain: [number, number]; ticks: number[] } {
+  const safeStep = Math.max(step, 1);
+  const lo = Math.floor(minVal / safeStep) * safeStep;
+  let hi = Math.ceil(maxVal / safeStep) * safeStep;
+  if (hi <= lo) {
+    hi = lo + safeStep;
+  }
+  const ticks: number[] = [];
+  for (let v = lo; v <= hi + 1e-9; v += safeStep) {
+    ticks.push(Number(v.toFixed(4)));
+  }
+  return { domain: [lo, hi], ticks };
+}
+
 const DarkChartTooltip: React.FC<{
   active?: boolean;
   payload?: Array<{
@@ -160,24 +178,40 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
     }));
   }, [benchmark]);
 
-  const seedDomain = useMemo<[number, number]>(() => {
-    if (seedSeries.length === 0) return [250, 295];
+  const seedAxis = useMemo(() => {
+    if (seedSeries.length === 0) {
+      return { domain: [250, 290] as [number, number], ticks: [250, 260, 270, 280, 290] };
+    }
     const all = seedSeries.flatMap((r) => [
       r.A_STATIC_ABC,
       r.B_COI,
       r.D_MORPHOSLOT,
     ]);
-    return [Math.floor(Math.min(...all) - 2), Math.ceil(Math.max(...all) + 2)];
+    return computeNiceAxis(Math.min(...all), Math.max(...all), 10);
   }, [seedSeries]);
 
-  const degDomain = useMemo<[number, number]>(() => {
+  const degAxis = useMemo(() => {
     const curve = benchmark?.stress_suite.unresolved_row_degradation_curve ?? [];
-    if (curve.length === 0) return [265, 290];
+    if (curve.length === 0) {
+      return { domain: [265, 290] as [number, number], ticks: [265, 270, 275, 280, 285, 290] };
+    }
     const all = curve.flatMap((r) => [
       r.morphoslot_pick_distance_m,
       r.static_abc_pick_distance_m,
     ]);
-    return [Math.floor(Math.min(...all) - 2), Math.ceil(Math.max(...all) + 2)];
+    return computeNiceAxis(Math.min(...all), Math.max(...all), 5);
+  }, [benchmark]);
+
+  const budgetAxis = useMemo(() => {
+    const curve = benchmark?.stress_suite.move_budget_curve ?? [];
+    if (curve.length === 0) {
+      return { domain: [250, 290] as [number, number], ticks: [250, 260, 270, 280, 290] };
+    }
+    const all = curve.flatMap((r) => [
+      r.morphoslot_pick_distance_m,
+      r.static_abc_pick_distance_m,
+    ]);
+    return computeNiceAxis(Math.min(...all), Math.max(...all), 10);
   }, [benchmark]);
 
   if ((loading || !benchmark) && !error) {
@@ -279,7 +313,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
 
         {detailsOpen && armD && armA && armB && armC1 && wA && wB && (
           <p className="mt-3 pt-3 border-t border-zinc-100 text-xs text-zinc-700 leading-relaxed">
-            <strong>Measured KPI 1 vs. KPI 4 Trade-Off:</strong> MORPHOSLOT (Arm D,{" "}
+            <strong>Measured KPI 1 (Walk Distance) vs. KPI 4 (Aisle Traffic Gini) Trade-Off:</strong> MORPHOSLOT (Arm D,{" "}
             <code className="font-mono font-semibold text-zinc-900">
               {armD.median_pick_distance_m.toFixed(2)} m
             </code>
@@ -314,7 +348,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
               Scenario Testing: Normal vs. Stress Cases
             </h2>
             <p className="text-xs text-zinc-500">
-              Reproducible evaluations against fair baselines (Static ABC &amp; COI)
+              Single-seed (Seed 42) multi-night post-flip averages · 4,000 SKUs · M = 25/night vs. fair baselines (Static ABC &amp; COI)
             </p>
           </div>
           <span className="text-[11px] font-mono text-zinc-400">
@@ -451,7 +485,9 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                 30-Seed Paired Walk Distance
               </h3>
               <p className="text-xs text-zinc-500 mb-3">
-                Static ABC vs. COI vs. MORPHOSLOT across n = {paired_benchmark.metadata.n_seeds} seeds
+                30-seed paired distribution (4,000 SKUs · 320 ord/n · post-flip median: Arm D{" "}
+                {armD?.median_pick_distance_m.toFixed(2) ?? "—"} m vs. Static ABC{" "}
+                {armA?.median_pick_distance_m.toFixed(2) ?? "—"} m)
               </p>
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
@@ -473,7 +509,8 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                         }}
                       />
                       <YAxis
-                        domain={seedDomain}
+                        domain={seedAxis.domain}
+                        ticks={seedAxis.ticks}
                         tick={{ fontSize: 11, fill: "#71717A" }}
                         unit=" m"
                         width={54}
@@ -489,6 +526,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                         stroke="#A1A1AA"
                         strokeWidth={1.8}
                         dot={false}
+                        isAnimationActive={false}
                       />
                       <Line
                         type="monotone"
@@ -497,6 +535,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                         stroke="#52525B"
                         strokeWidth={1.8}
                         dot={false}
+                        isAnimationActive={false}
                       />
                       <Line
                         type="monotone"
@@ -505,6 +544,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                         stroke="#0F766E"
                         strokeWidth={2.5}
                         dot={{ r: 2 }}
+                        isAnimationActive={false}
                       />
                     </LineChart>
                   ) : (
@@ -521,6 +561,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                         name="Median Walk (m)"
                         fill="#0F766E"
                         radius={[4, 4, 0, 0]}
+                        isAnimationActive={false}
                       />
                     </BarChart>
                   )}
@@ -562,8 +603,8 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
               </div>
               <p className="text-xs text-zinc-500 mb-3">
                 {tradeoffView === "pareto"
-                  ? "Bottom-left is optimal (shorter walk + lower aisle congestion)"
-                  : "High-velocity chilled/expiry SKUs placed in low-cost front bays"}
+                  ? "30-seed paired medians (4,000 SKUs · 320 ord/n) · Bottom-left is optimal (shorter walk + lower aisle congestion)"
+                  : "High-velocity chilled/expiry SKUs placed in low-cost front bays (30-seed medians)"}
               </p>
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
@@ -633,6 +674,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                           name={row.short}
                           data={[row]}
                           fill={row.color}
+                          isAnimationActive={false}
                         />
                       ))}
                     </ScatterChart>
@@ -656,6 +698,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                         dataKey="median_perishable_golden_pct"
                         name="Perishable Golden Share"
                         radius={[4, 4, 0, 0]}
+                        isAnimationActive={false}
                       >
                         {armRows.map((entry) => (
                           <Cell key={entry.armKey} fill={entry.color} />
@@ -699,7 +742,8 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                       }}
                     />
                     <YAxis
-                      domain={degDomain}
+                      domain={degAxis.domain}
+                      ticks={degAxis.ticks}
                       tick={{ fontSize: 11, fill: "#71717A" }}
                       unit=" m"
                       width={54}
@@ -714,6 +758,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                       name="Static ABC (m)"
                       stroke="#A1A1AA"
                       strokeWidth={2}
+                      isAnimationActive={false}
                     />
                     <Line
                       type="monotone"
@@ -721,6 +766,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                       name="MORPHOSLOT (m)"
                       stroke="#0F766E"
                       strokeWidth={2.5}
+                      isAnimationActive={false}
                     />
                   </LineChart>
                 </ResponsiveContainer>
@@ -756,7 +802,8 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                           }}
                         />
                         <YAxis
-                          domain={["auto", "auto"]}
+                          domain={budgetAxis.domain}
+                          ticks={budgetAxis.ticks}
                           tick={{ fontSize: 11, fill: "#71717A" }}
                           unit=" m"
                           width={54}
@@ -771,6 +818,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                           name="Static ABC (m)"
                           stroke="#A1A1AA"
                           strokeWidth={2}
+                          isAnimationActive={false}
                         />
                         <Line
                           type="monotone"
@@ -778,6 +826,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                           name="MORPHOSLOT (m)"
                           stroke="#0F766E"
                           strokeWidth={2.5}
+                          isAnimationActive={false}
                         />
                       </LineChart>
                     </ResponsiveContainer>
