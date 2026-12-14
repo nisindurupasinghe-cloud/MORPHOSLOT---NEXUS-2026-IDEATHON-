@@ -57,6 +57,14 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatWalkDeltaPct(reductionPct: number): string {
+  const normalized = Math.abs(reductionPct) < 0.005 ? 0 : reductionPct;
+  if (normalized === 0) return "0.00%";
+  return normalized > 0
+    ? `-${normalized.toFixed(2)}%`
+    : `+${Math.abs(normalized).toFixed(2)}%`;
+}
+
 export const SidecarTab: React.FC<SidecarTabProps> = ({
   simData,
   params,
@@ -486,6 +494,12 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             ? `Uploaded WMS CSV snapshot (Night ${simData.target_night}). See Benchmarks for Seed 42 multi-night post-flip averages and 30-seed paired medians.`
             : `Single-night snapshot (Night ${simData?.target_night ?? params.target_night}, Seed ${params.seed}). See Benchmarks for Seed 42 multi-night post-flip averages and 30-seed paired medians.`}
         </p>
+
+        {params.blocked_aisles.length > 0 && (
+          <div className="rounded-md bg-amber-50/80 border border-amber-200 px-3 py-2 text-[11px] text-amber-950">
+            Note: On the blocked night itself, the layout has not yet adapted to the sudden obstruction (+0.33% vs ABC / +1.08% vs COI); recovery gains (−2.32% vs ABC) appear over the following nights (see Benchmarks).
+          </div>
+        )}
 
         {/* Collapsible Parameters Drawer */}
         {paramsOpen && (
@@ -998,24 +1012,24 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 </span>
                 <span
                   className={`text-xs font-mono font-semibold px-2 py-0.5 rounded ${
-                    simData.kpis_after.distance_reduction_vs_before_pct >= 0
+                    Math.abs(simData.kpis_after.distance_reduction_vs_before_pct) < 0.005
+                      ? "bg-zinc-100 text-zinc-700"
+                      : simData.kpis_after.distance_reduction_vs_before_pct > 0
                       ? "bg-teal-50 text-teal-800"
                       : "bg-red-50 text-red-800"
                   }`}
                 >
-                  {simData.kpis_after.distance_reduction_vs_before_pct >= 0
-                    ? `-${simData.kpis_after.distance_reduction_vs_before_pct}%`
-                    : `+${Math.abs(
-                        simData.kpis_after.distance_reduction_vs_before_pct
-                      )}%`}
+                  {formatWalkDeltaPct(
+                    simData.kpis_after.distance_reduction_vs_before_pct
+                  )}
                 </span>
               </div>
               <div className="text-[11px] text-zinc-500 mt-1.5">
                 vs COI ({simData.baseline_coi.mean_pick_distance_m.toFixed(1)} m):{" "}
                 <strong className="font-mono text-zinc-800">
-                  {simData.kpis_after.distance_reduction_vs_coi_pct >= 0
-                    ? `-${simData.kpis_after.distance_reduction_vs_coi_pct}%`
-                    : `+${Math.abs(simData.kpis_after.distance_reduction_vs_coi_pct)}%`}
+                  {formatWalkDeltaPct(
+                    simData.kpis_after.distance_reduction_vs_coi_pct
+                  )}
                 </strong>
               </div>
             </div>
@@ -1070,7 +1084,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             {/* 3. Perishable Golden-Zone */}
             <div className="bg-white rounded-lg border border-zinc-200 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
               <div className="text-xs font-medium text-zinc-500">
-                KPI 3 · Perishable Front-Zone Share
+                KPI 3 · Perishable Golden-Zone Share
               </div>
               <div className="flex items-baseline justify-between gap-2 mt-1.5">
                 <span className="text-2xl font-bold text-zinc-900">
@@ -1139,7 +1153,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             <div className="bg-white rounded-lg border border-zinc-200 px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-[11px] text-zinc-500 tabular-nums">
               <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                 <span>
-                  Aisle Traffic Gini:{" "}
+                  KPI 4 · Aisle Traffic Gini:{" "}
                   <strong className="font-mono text-zinc-900">
                     {simData.kpis_after.aisle_traffic_gini.toFixed(3)}
                   </strong>{" "}

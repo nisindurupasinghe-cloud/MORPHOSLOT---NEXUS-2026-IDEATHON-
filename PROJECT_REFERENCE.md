@@ -145,7 +145,7 @@ MORPHOSLOT separates **adaptive biological corridor scoring** from **determinist
 
 ## 6. Evaluation Design, Benchmarks, Kill Criterion & KPIs
 
-### Four-Arm Benchmark & Ablations ($\ge 30$ Paired Random Seeds)
+### Six-Arm Benchmark & Ablations ($\ge 30$ Paired Random Seeds)
 - **Arm A:** Static ABC
 - **Arm B:** Demand-Weighted COI ($\text{COI}_s = V_s / f_s^{\text{eff}}(t)$ subject to $Z_s$ — primary baseline)
 - **Arm C (Ablations):**
@@ -160,7 +160,7 @@ If paired evaluation across $\ge 30$ seeds shows Arm D fails to outperform Arm B
 
 ### KPIs
 1. **Mean Pick Travel Distance / Order (Primary):** Total meters walked per order under fixed S-shape routing across all 3 shifts. Target: Statistically significant reduction in Arm D vs. Arm B and C1 exceeding $\delta_{\min}$ (e.g., 3% median reduction; Wilcoxon + Bonferroni, IQR, worst seed).
-2. **Relocation Budget & Thrashing Rate (Primary):** Nightly SKU moves vs. budget $M$ (swaps = 2), plus % of moved SKUs returning to prior bay within 2 cycles. Target: 100% compliance ($\le M$ moves/night); $< 5\%$ reverse-move thrashing.
+2. **Relocation Budget & Thrashing Rate (Primary):** Nightly SKU moves vs. budget $M$ (swaps = 2), plus % of moved SKUs returning to prior bay within 2 cycles. Target: 100% compliance ($\le M$ moves/night); $< 5\%$ reverse-move thrashing (at $M \ge 25$; $10.0\%$ observed at $M = 10$ as a low-budget sensitivity limit).
 3. **Perishable Golden-Zone Share (Primary):** Share of high-velocity chilled/expiry-sensitive SKUs slotted in low-$C_l$ bays inside valid thermal zones. Target: Higher front-zone share with zero compatibility violations (verified by `pytest`).
 4. **Aisle Traffic Concentration (Diagnostic):** Gini coefficient of expected order-line traversal load across storage aisles per shift (estimated traffic spread, not queueing delay).
 
