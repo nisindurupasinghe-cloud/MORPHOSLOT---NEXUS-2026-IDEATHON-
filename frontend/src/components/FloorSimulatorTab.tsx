@@ -769,6 +769,19 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
           </div>
         </div>
 
+        {/* Always-Visible Interactive Scale Note */}
+        <div className="pt-2 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-zinc-100 border border-zinc-200 font-mono font-semibold text-zinc-800">
+              Interactive Scale: {params.num_skus.toLocaleString()} SKUs ·{" "}
+              {timeline?.metadata.orders_per_night ?? params.orders_per_night} ord/n
+            </span>
+            <span>
+              Lighter interactive replay vs. 4,000 SKUs · 320 ord/n in Live Sidecar &amp; Benchmarks — more open-slot slack yields shorter walks (~172 m), higher perishable prime share (~74%), and higher aisle Gini (~0.49).
+            </span>
+          </div>
+        </div>
+
         {/* 30-Second Plain-English Guide Strip */}
         {guideOpen && (
           <div className="pt-3 border-t border-zinc-100 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
@@ -795,7 +808,7 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
             </div>
             <div className="rounded-md bg-zinc-50 border border-zinc-200 p-3">
               <div className="font-semibold text-zinc-900 mb-1">
-                3. Prove Savings on Real Orders
+                3. Compare on Sample Orders
               </div>
               <p className="text-[11.5px] text-zinc-600 leading-relaxed">
                 Switch to <strong>Order Picker Race</strong> to watch two pickers walk the exact same
@@ -899,10 +912,17 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
         </div>
       )}
 
-      {!timeline && loading && (
-        <div className="space-y-4 animate-pulse">
-          <div className="h-[520px] rounded-lg bg-[#0F131A] border border-zinc-800" />
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      {!timeline && !error && (
+        <div className="space-y-4">
+          <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-700 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <RefreshCw className="w-4 h-4 animate-spin text-teal-700 shrink-0" />
+            <span>
+              Running 20-night warehouse timeline simulation…{" "}
+              <span className="text-zinc-400">(initial cold start takes ~3s)</span>
+            </span>
+          </div>
+          <div className="h-[520px] rounded-lg bg-[#0F131A] border border-zinc-800 animate-pulse" />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 animate-pulse">
             <div className="lg:col-span-7 h-72 rounded-lg bg-white border border-zinc-200" />
             <div className="lg:col-span-5 h-72 rounded-lg bg-white border border-zinc-200" />
           </div>

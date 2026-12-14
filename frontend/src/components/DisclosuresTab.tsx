@@ -88,11 +88,27 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
                   <code className="font-mono text-zinc-800">
                     {armD.median_aisle_gini.toFixed(4)}
                   </code>
-                  ).
+                  ), while{" "}
+                  <strong className="text-zinc-900">KPI 3: Perishable Golden-Zone Share</strong> rises to{" "}
+                  <code className="font-mono text-zinc-800">
+                    {armD.median_perishable_golden_pct.toFixed(2)}%
+                  </code>{" "}
+                  with zero zone violations.
                 </>
               ) : (
                 "."
               )}
+            </li>
+            <li className="p-2.5 rounded-md bg-zinc-50 border border-zinc-200">
+              <strong className="text-zinc-900">KPI 2: Relocation Budget &amp; Thrashing / Statistical Notes:</strong>{" "}
+              Bonferroni correction is applied across the <code className="font-mono">k = 2</code> primary
+              kill-criterion tests (Arm D vs. Arm B COI and Arm D vs. Arm C1), while remaining arms are exploratory
+              ablations. Under budget <code className="font-mono">M = 25</code>, COI executes up to{" "}
+              <code className="font-mono">24 moves/night</code> (12 pairwise swaps) vs. MORPHOSLOT&apos;s{" "}
+              <code className="font-mono">25 moves/night</code> (12 swaps + 1 single move) due to integer swap parity.
+              Reverse-move thrashing at <code className="font-mono">M = 10</code> reaches{" "}
+              <code className="font-mono">10.0%</code> (above the &lt;5% target), reported openly as a low-budget
+              sensitivity limit.
             </li>
             <li className="p-2.5 rounded-md bg-zinc-50 border border-zinc-200">
               <strong className="text-zinc-900">Storage Slotting Scope Only:</strong>{" "}
@@ -179,14 +195,16 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
             </div>
             <ul className="list-disc pl-4 space-y-1.5">
               <li>
-                <strong>Backend Engine:</strong> Python 3.11+ (Docker runtime:{" "}
-                <code className="font-mono">python:3.12-slim</code>), FastAPI, Uvicorn, NetworkX, SciPy
-                (sparse Kirchhoff solver + Wilcoxon tests), PuLP + HiGHS (MILP verification), pandas,
-                NumPy, pytest.
+                <strong>Backend Engine:</strong> Python 3.12 in Docker (
+                <code className="font-mono">python:3.12-slim</code>; compatible with Python 3.11+), FastAPI,
+                Uvicorn, NetworkX, SciPy (sparse Kirchhoff solver + Wilcoxon tests), PuLP + HiGHS (MILP
+                verification), pandas, NumPy, pytest.
               </li>
               <li>
-                <strong>Frontend UI:</strong> React 19, TypeScript, Vite, Tailwind CSS, Recharts, Lucide Icons,
-                custom 2D &amp; 2.5D Isometric SVG floor simulator.
+                <strong>Frontend UI &amp; External Resources:</strong> React 19, TypeScript, Vite, Tailwind CSS,
+                Recharts, Lucide Icons, custom 2D &amp; 2.5D Isometric SVG floor simulator, and Google Fonts (
+                <code className="font-mono">Inter</code> &amp; <code className="font-mono">JetBrains Mono</code>{" "}
+                from <code className="font-mono">fonts.googleapis.com</code>).
               </li>
               <li>
                 <strong>AI Support Disclosure:</strong> AI coding assistance was used for scaffolding and
@@ -201,8 +219,16 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
             </div>
             <ul className="list-disc pl-4 space-y-1.5">
               <li>
-                Tero, A., et al. (2007, 2010). <em>Rules for biologically inspired adaptive network design</em>.
-                Science, 327(5964).
+                Tero, A., Kobayashi, R., &amp; Nakagaki, T. (2007).{" "}
+                <em>
+                  A mathematical model for adaptive transport network in path finding by true slime mold
+                </em>
+                . Journal of Theoretical Biology, 244(4), 553–564.
+              </li>
+              <li>
+                Tero, A., Takagi, S., Saigusa, T., Ito, K., Bebber, D. P., Fricker, M. D., Yumiki, K.,
+                Kobayashi, R., &amp; Nakagaki, T. (2010).{" "}
+                <em>Rules for biologically inspired adaptive network design</em>. Science, 327(5964), 439–442.
               </li>
               <li>
                 Nakagaki, T., Yamada, H., &amp; Tóth, Á. (2000).{" "}
@@ -222,7 +248,10 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
               </li>
               <li>
                 Petersen, C. G., Siu, C., &amp; Heiser, D. R. (2005).{" "}
-                <em>Slotting and golden zone storage</em>.
+                <em>
+                  Improving order picking performance utilizing slotting and golden zone storage
+                </em>
+                . International Journal of Operations &amp; Production Management, 25(10), 997–1011.
               </li>
             </ul>
           </div>

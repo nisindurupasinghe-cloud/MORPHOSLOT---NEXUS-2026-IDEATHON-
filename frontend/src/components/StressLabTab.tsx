@@ -216,9 +216,16 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
 
   if ((loading || !benchmark) && !error) {
     return (
-      <div className="space-y-5 animate-pulse">
-        <div className="h-20 rounded-lg bg-white border border-zinc-200" />
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="space-y-5">
+        <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-700 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+          <RefreshCw className="w-4 h-4 animate-spin text-teal-700 shrink-0" />
+          <span>
+            Loading 30-seed benchmark evidence…{" "}
+            <span className="text-zinc-400">(initial cold start takes ~3s)</span>
+          </span>
+        </div>
+        <div className="h-20 rounded-lg bg-white border border-zinc-200 animate-pulse" />
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 animate-pulse">
           {Array.from({ length: 3 }).map((_, idx) => (
             <div
               key={idx}
@@ -226,7 +233,7 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
             />
           ))}
         </div>
-        <div className="h-80 rounded-lg bg-white border border-zinc-200" />
+        <div className="h-80 rounded-lg bg-white border border-zinc-200 animate-pulse" />
       </div>
     );
   }
@@ -294,6 +301,33 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                 </span>
               </div>
               <p className="text-zinc-600">{paired_benchmark.kill_criterion.note}</p>
+              {armD && armA && wA && wB && (
+                <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center px-2.5 py-1 rounded bg-teal-50 border border-teal-200 text-teal-900 font-mono font-semibold text-[11px]">
+                    30-Seed Paired Median: {armD.median_pick_distance_m.toFixed(1)} m (-
+                    {wA.median_reduction_pct.toFixed(2)}% vs ABC{" "}
+                    {armA.median_pick_distance_m.toFixed(1)} m, -
+                    {wB.median_reduction_pct.toFixed(2)}% vs COI)
+                  </span>
+                </div>
+              )}
+              <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+                <span>
+                  <strong className="text-zinc-700">KPI 1:</strong> Mean Pick Walk
+                </span>
+                <span>·</span>
+                <span>
+                  <strong className="text-zinc-700">KPI 2:</strong> Relocation Budget &amp; Thrashing
+                </span>
+                <span>·</span>
+                <span>
+                  <strong className="text-zinc-700">KPI 3:</strong> Perishable Golden-Zone Share
+                </span>
+                <span>·</span>
+                <span>
+                  <strong className="text-zinc-700">KPI 4:</strong> Aisle Traffic Concentration (Gini)
+                </span>
+              </div>
             </div>
           </div>
 
@@ -372,8 +406,13 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="font-semibold text-zinc-900 text-sm">
-                      {sc.label}
+                    <div>
+                      <div className="font-semibold text-zinc-900 text-sm">
+                        {sc.label}
+                      </div>
+                      <div className="text-[10.5px] font-mono text-zinc-500 mt-0.5">
+                        Seed 42 Multi-Night Post-Flip
+                      </div>
                     </div>
                     <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-mono text-[11px] font-bold shrink-0">
                       {formatDeltaPct(sc.delta_vs_static_pct)} ABC
@@ -573,8 +612,8 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                 <h3 className="text-sm font-semibold text-zinc-900">
                   {tradeoffView === "pareto"
-                    ? "Walk Distance vs. Aisle Gini"
-                    : "Perishable Golden-Zone Share (%)"}
+                    ? "KPI 1 (Walk Distance) vs. KPI 4 (Aisle Gini)"
+                    : "KPI 3: Perishable Golden-Zone Share (%)"}
                 </h3>
                 <div className="inline-flex rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium">
                   <button
@@ -831,6 +870,12 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
+                  <p className="mt-2 text-[11px] text-zinc-500">
+                    <strong className="text-zinc-700">KPI 2: Relocation Budget &amp; Thrashing limit:</strong>{" "}
+                    Reverse-move thrashing at <code className="font-mono">M = 10</code> reaches{" "}
+                    <strong className="text-amber-700">10.0%</strong> (above the &lt;5% target), reported openly as a low-budget sensitivity limit before stabilizing at{" "}
+                    <code className="font-mono">3.0%–3.7%</code> for <code className="font-mono">M ≥ 25</code>.
+                  </p>
                 </div>
               )}
           </div>
@@ -848,13 +893,13 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                   <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
                     <tr>
                       <th className="py-2 px-3">Arm</th>
-                      <th className="py-2 px-2.5 text-right">Median Walk</th>
+                      <th className="py-2 px-2.5 text-right">Median Walk (KPI 1)</th>
                       <th className="py-2 px-2.5 text-right">IQR</th>
                       <th className="py-2 px-2.5 text-right">Worst Seed</th>
-                      <th className="py-2 px-2.5 text-right">Aisle Gini</th>
-                      <th className="py-2 px-2.5 text-right">Perishable %</th>
-                      <th className="py-2 px-2.5 text-right">Thrash %</th>
-                      <th className="py-2 px-2.5 text-right">Moves/n</th>
+                      <th className="py-2 px-2.5 text-right">Aisle Gini (KPI 4)</th>
+                      <th className="py-2 px-2.5 text-right">Perishable % (KPI 3)</th>
+                      <th className="py-2 px-2.5 text-right">Thrash % (KPI 2)</th>
+                      <th className="py-2 px-2.5 text-right">Moves/n (KPI 2)</th>
                       <th className="py-2 px-2.5 text-right">Runtime</th>
                       <th className="py-2 px-3 text-right">Violations</th>
                     </tr>
@@ -909,12 +954,40 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                   </tbody>
                 </table>
               </div>
+
+              <div className="mt-3 rounded-md bg-zinc-50 border border-zinc-200 p-3 text-[11px] text-zinc-600 space-y-1.5 leading-relaxed">
+                <div className="font-semibold text-zinc-800">
+                  Statistical &amp; Parity Disclosures
+                </div>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>
+                    <strong>Bonferroni Correction (k = 2):</strong> Bonferroni adjustment is applied across the{" "}
+                    <code className="font-mono">k = 2</code> primary pre-committed kill-criterion tests (
+                    <code className="font-mono">D_vs_B_COI</code> and{" "}
+                    <code className="font-mono">D_vs_C1_FIXED_DIJ</code>); remaining arm comparisons are exploratory ablations.
+                  </li>
+                  <li>
+                    <strong>Integer Swap Parity (24 vs. 25 moves/night):</strong> Demand COI executes up to{" "}
+                    <code className="font-mono">24 moves/night</code> (12 pairwise swaps × 2 moves), whereas MORPHOSLOT reaches{" "}
+                    <code className="font-mono">25 moves/night</code> (12 swaps + 1 single move into an empty slot) due to integer swap parity under budget <code className="font-mono">M = 25</code>.
+                  </li>
+                  <li>
+                    <strong>KPI 2: Relocation Budget &amp; Thrashing (Low-Budget Limit):</strong> Under{" "}
+                    <code className="font-mono">M = 10</code> in the Move-Budget sensitivity sweep, reverse-move thrashing reaches{" "}
+                    <strong className="text-amber-700">10.0%</strong> (above the &lt;5% target), reported openly as a low-budget sensitivity limit before dropping to{" "}
+                    <code className="font-mono">3.0%–3.7%</code> for <code className="font-mono">M ≥ 25</code>.
+                  </li>
+                </ul>
+              </div>
             </div>
 
             <div>
-              <h3 className="text-sm font-semibold text-zinc-900 mb-2.5">
-                Paired Wilcoxon Signed-Rank Comparisons (n = {paired_benchmark.metadata.n_seeds} Seeds · Bonferroni Adjusted)
+              <h3 className="text-sm font-semibold text-zinc-900 mb-1">
+                Paired Wilcoxon Signed-Rank Comparisons (n = {paired_benchmark.metadata.n_seeds} Seeds · Bonferroni Adjusted, k = 2)
               </h3>
+              <p className="text-[11px] text-zinc-500 mb-2.5">
+                Sign convention: Negative % on scenario cards = shorter pick walk (improvement); positive % in Wilcoxon table = travel reduction.
+              </p>
               <div className="overflow-x-auto border border-zinc-200 rounded-md">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
@@ -976,6 +1049,31 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                     )}
                   </tbody>
                 </table>
+              </div>
+
+              <div className="mt-3 rounded-md bg-zinc-50 border border-zinc-200 p-3 text-[11px] text-zinc-600 space-y-1.5 leading-relaxed">
+                <div className="font-semibold text-zinc-800">
+                  Statistical &amp; Parity Disclosures
+                </div>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>
+                    <strong>Bonferroni Correction (k = 2):</strong> Bonferroni adjustment is applied across the{" "}
+                    <code className="font-mono">k = 2</code> primary pre-committed kill-criterion tests (
+                    <code className="font-mono">D_vs_B_COI</code> and{" "}
+                    <code className="font-mono">D_vs_C1_FIXED_DIJ</code>); remaining arm comparisons are exploratory ablations.
+                  </li>
+                  <li>
+                    <strong>Integer Swap Parity (24 vs. 25 moves/night):</strong> Demand COI executes up to{" "}
+                    <code className="font-mono">24 moves/night</code> (12 pairwise swaps × 2 moves), whereas MORPHOSLOT reaches{" "}
+                    <code className="font-mono">25 moves/night</code> (12 swaps + 1 single move into an empty slot) due to integer swap parity under budget <code className="font-mono">M = 25</code>.
+                  </li>
+                  <li>
+                    <strong>KPI 2: Relocation Budget &amp; Thrashing (Low-Budget Limit):</strong> Under{" "}
+                    <code className="font-mono">M = 10</code> in the Move-Budget sensitivity sweep, reverse-move thrashing reaches{" "}
+                    <strong className="text-amber-700">10.0%</strong> (above the &lt;5% target), reported openly as a low-budget sensitivity limit before dropping to{" "}
+                    <code className="font-mono">3.0%–3.7%</code> for <code className="font-mono">M ≥ 25</code>.
+                  </li>
+                </ul>
               </div>
             </div>
           </div>

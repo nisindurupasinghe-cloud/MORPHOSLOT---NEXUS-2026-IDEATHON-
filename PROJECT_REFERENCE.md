@@ -1,8 +1,8 @@
 # MORPHOSLOT — Project & Round 2 Reference Guide
 
 **Source Documents:**
-- [NEXUS 2026 Round 1 Proposal — MORPHOSLOT (Team Fade) (3).pdf](./NEXUS%202026%20Round%201%20Proposal%20%E2%80%94%20MORPHOSLOT%20%28Team%20Fade%29%20%283%29.pdf)
-- [NEXUS-2026-Ideathon-Round-2-Brief.pdf](./NEXUS-2026-Ideathon-Round-2-Brief.pdf)
+- *NEXUS 2026 Round 1 Proposal — MORPHOSLOT (Team Fade)*
+- *NEXUS 2026 Ideathon Round 2 Brief*
 
 ---
 
@@ -145,7 +145,7 @@ MORPHOSLOT separates **adaptive biological corridor scoring** from **determinist
 
 ## 6. Evaluation Design, Benchmarks, Kill Criterion & KPIs
 
-### Four-Arm Benchmark & Ablations ($\ge 30$ Paired Random Seeds + Instacart Proxy)
+### Four-Arm Benchmark & Ablations ($\ge 30$ Paired Random Seeds)
 - **Arm A:** Static ABC
 - **Arm B:** Demand-Weighted COI ($\text{COI}_s = V_s / f_s^{\text{eff}}(t)$ subject to $Z_s$ — primary baseline)
 - **Arm C (Ablations):**

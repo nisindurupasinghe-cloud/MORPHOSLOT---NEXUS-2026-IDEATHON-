@@ -57,7 +57,7 @@ const TAB_HASH: Record<TabId, string> = {
 function parseHashTab(): TabId {
   const h = window.location.hash.toLowerCase();
   if (h === "#simulator") return "simulator";
-  if (h === "#benchmark" || h === "#stress") return "stress";
+  if (h === "#benchmark" || h === "#benchmarks" || h === "#stress") return "stress";
   if (h === "#nature" || h === "#milp") return "nature";
   if (h === "#disclosures") return "disclosures";
   return "sidecar";
@@ -200,6 +200,9 @@ export const App: React.FC = () => {
   const runLiveSimulation = useCallback(
     async (overrideParams?: LiveSimParams) => {
       const payload = overrideParams ?? params;
+      if (overrideParams) {
+        setParams(overrideParams);
+      }
       simAbortRef.current?.abort();
       const controller = new AbortController();
       simAbortRef.current = controller;
@@ -218,7 +221,14 @@ export const App: React.FC = () => {
           throw new Error(msg || `HTTP ${res.status}`);
         }
         const data = (await res.json()) as LiveSimResponse;
-        setSimData(data);
+        if (simAbortRef.current === controller) {
+          setSimData(data);
+          setParams((prev) =>
+            prev.move_budget === data.kpis_after.move_budget
+              ? prev
+              : { ...prev, move_budget: data.kpis_after.move_budget }
+          );
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -642,6 +652,8 @@ export const App: React.FC = () => {
             {activeTab === "nature" && (
               <NatureMilpTab
                 cachedMilp={benchmark?.milp_verification ?? null}
+                loading={benchmarkLoading}
+                cachedGeneratedAt={benchmark?.generated_at_utc ?? null}
                 onNotify={notify}
               />
             )}

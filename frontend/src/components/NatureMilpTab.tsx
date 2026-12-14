@@ -12,11 +12,15 @@ import { MilpVerification, ToastMessage } from "../types";
 
 interface NatureMilpTabProps {
   cachedMilp: MilpVerification | null;
+  loading?: boolean;
+  cachedGeneratedAt?: string | null;
   onNotify: (tone: ToastMessage["tone"], text: string) => void;
 }
 
 export const NatureMilpTab: React.FC<NatureMilpTabProps> = ({
   cachedMilp,
+  loading = false,
+  cachedGeneratedAt = null,
   onNotify,
 }) => {
   const [liveMilp, setLiveMilp] = useState<MilpVerification | null>(null);
@@ -339,12 +343,36 @@ export const NatureMilpTab: React.FC<NatureMilpTabProps> = ({
           </div>
         )}
 
-        {!milp ? (
+        {!milp && loading ? (
+          <div className="p-6 rounded-md bg-zinc-50 border border-zinc-200 flex items-center justify-center gap-2.5 text-xs text-zinc-600">
+            <RefreshCw className="w-4 h-4 animate-spin text-teal-700" />
+            <span>Loading cached MILP verification…</span>
+          </div>
+        ) : !milp ? (
           <div className="p-6 rounded-md bg-zinc-50 border border-zinc-200 text-center text-xs text-zinc-500">
             Click <strong>Run Live Exact MILP</strong> above to benchmark Greedy-Repair against PuLP + HiGHS.
           </div>
         ) : (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                {liveMilp ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-semibold text-[11px]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-700" />
+                    Live PuLP + HiGHS run
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200 font-semibold text-[11px]">
+                    Cached sub-instance (Dec 6)
+                  </span>
+                )}
+                <span className="text-[11px] text-zinc-500">
+                  {liveMilp
+                    ? `Freshly solved (Seed ${seed} · ${milp.subinstance_skus} SKUs · M = ${milp.budget_m})`
+                    : `Pre-computed snapshot${cachedGeneratedAt ? ` (${cachedGeneratedAt})` : ""} · click "Run Live Exact MILP" to solve fresh`}
+                </span>
+              </div>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <div className="p-3.5 rounded-md bg-teal-50/60 border border-teal-200">
                 <div className="text-teal-900 font-medium">Optimality Gap</div>

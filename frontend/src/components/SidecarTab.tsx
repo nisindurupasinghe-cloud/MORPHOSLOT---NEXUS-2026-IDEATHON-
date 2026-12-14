@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -100,6 +100,15 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   const [lastSubmittedJson, setLastSubmittedJson] = useState<string>(() =>
     JSON.stringify(defaultParams)
   );
+  const budgetDebounceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (budgetDebounceRef.current !== null) {
+        window.clearTimeout(budgetDebounceRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!simData) return;
@@ -211,6 +220,23 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     onParamsChange(base);
     setLastSubmittedJson(JSON.stringify(base));
     void onRunSim(base);
+  };
+
+  const handleMoveBudgetChange = (nextBudget: number) => {
+    const next: LiveSimParams = { ...params, move_budget: nextBudget };
+    onParamsChange(next);
+    if (budgetDebounceRef.current !== null) {
+      window.clearTimeout(budgetDebounceRef.current);
+    }
+    budgetDebounceRef.current = window.setTimeout(() => {
+      setSelectedMove(null);
+      setLastSubmittedJson(JSON.stringify(next));
+      if (simData?.data_source === "USER_UPLOADED_CSV" && uploadedFiles) {
+        void onUploadCsvs(uploadedFiles, next);
+      } else {
+        void onRunSim(next);
+      }
+    }, 300);
   };
 
   const handlePromoFamilyChange = (nextFam: string) => {
@@ -392,9 +418,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 min={5}
                 max={60}
                 value={params.move_budget}
-                onChange={(e) =>
-                  onParamsChange({ ...params, move_budget: Number(e.target.value) })
-                }
+                onChange={(e) => handleMoveBudgetChange(Number(e.target.value))}
                 className="morpho-slider w-20 sm:w-24"
               />
               <span className="font-mono font-bold text-zinc-900 w-6 text-right tabular-nums">
@@ -431,9 +455,12 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 type="button"
                 disabled={loading}
                 onClick={() => {
+                  if (budgetDebounceRef.current !== null) {
+                    window.clearTimeout(budgetDebounceRef.current);
+                  }
                   setSelectedMove(null);
                   setLastSubmittedJson(JSON.stringify(params));
-                  void onRunSim();
+                  void onRunSim(params);
                 }}
                 className="relative inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-md bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors"
               >
@@ -454,6 +481,12 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
           </div>
         </div>
 
+        <p className="text-[11px] text-zinc-500">
+          {simData?.data_source === "USER_UPLOADED_CSV"
+            ? `Uploaded WMS CSV snapshot (Night ${simData.target_night}). See Benchmarks for Seed 42 multi-night post-flip averages and 30-seed paired medians.`
+            : `Single-night snapshot (Night ${simData?.target_night ?? params.target_night}, Seed ${params.seed}). See Benchmarks for Seed 42 multi-night post-flip averages and 30-seed paired medians.`}
+        </p>
+
         {/* Collapsible Parameters Drawer */}
         {paramsOpen && (
           <div className="pt-3 border-t border-zinc-100 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
@@ -466,9 +499,19 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (budgetDebounceRef.current !== null) {
+                      window.clearTimeout(budgetDebounceRef.current);
+                    }
                     onParamsChange(defaultParams);
                     setPromoFamily("F06");
                     setPromoMult(1.0);
+                    setSelectedMove(null);
+                    setLastSubmittedJson(JSON.stringify(defaultParams));
+                    if (simData?.data_source === "USER_UPLOADED_CSV" && uploadedFiles) {
+                      void onUploadCsvs(uploadedFiles, defaultParams);
+                    } else {
+                      void onRunSim(defaultParams);
+                    }
                   }}
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-900"
                 >
@@ -899,9 +942,16 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
       )}
 
       {/* Initial Loading Skeleton */}
-      {!simData && loading && (
-        <div className="space-y-5 animate-pulse">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {!simData && !error && (
+        <div className="space-y-5">
+          <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-700 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <RefreshCw className="w-4 h-4 animate-spin text-teal-700 shrink-0" />
+            <span>
+              Loading warehouse model &amp; Kirchhoff flow field…{" "}
+              <span className="text-zinc-400">(initial cold start takes ~3s)</span>
+            </span>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse">
             {Array.from({ length: 4 }).map((_, idx) => (
               <div
                 key={idx}
@@ -913,7 +963,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
               </div>
             ))}
           </div>
-          <div className="h-[460px] rounded-lg bg-[#12151B] border border-zinc-800" />
+          <div className="h-[460px] rounded-lg bg-[#12151B] border border-zinc-800 animate-pulse" />
         </div>
       )}
 
@@ -940,7 +990,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             {/* 1. Mean Pick Distance */}
             <div className="bg-white rounded-lg border border-zinc-200 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
               <div className="text-xs font-medium text-zinc-500">
-                Mean Pick Walk / Order
+                KPI 1 · Mean Pick Walk / Order
               </div>
               <div className="flex items-baseline justify-between gap-2 mt-1.5">
                 <span className="text-2xl font-bold text-zinc-900">
@@ -973,15 +1023,21 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             {/* 2. Relocation Budget */}
             <div className="bg-white rounded-lg border border-zinc-200 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
               <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
-                <span>Nightly Move Budget</span>
+                <span>KPI 2 · Nightly Move Budget</span>
                 <span
                   className={`font-semibold px-1.5 py-0.2 rounded text-[10px] ${
-                    simData.kpis_after.budget_compliance
+                    loading && params.move_budget !== simData.kpis_after.move_budget
+                      ? "bg-amber-50 text-amber-800"
+                      : simData.kpis_after.budget_compliance
                       ? "bg-zinc-100 text-teal-800"
                       : "bg-red-50 text-red-800"
                   }`}
                 >
-                  {simData.kpis_after.budget_compliance ? "Compliant" : "Over Cap"}
+                  {loading && params.move_budget !== simData.kpis_after.move_budget
+                    ? "Updating…"
+                    : simData.kpis_after.budget_compliance
+                    ? "Compliant"
+                    : "Over Cap"}
                 </span>
               </div>
               <div className="text-2xl font-bold text-zinc-900 mt-1.5">
@@ -1014,7 +1070,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             {/* 3. Perishable Golden-Zone */}
             <div className="bg-white rounded-lg border border-zinc-200 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between">
               <div className="text-xs font-medium text-zinc-500">
-                Perishable Front-Zone Share
+                KPI 3 · Perishable Front-Zone Share
               </div>
               <div className="flex items-baseline justify-between gap-2 mt-1.5">
                 <span className="text-2xl font-bold text-zinc-900">
