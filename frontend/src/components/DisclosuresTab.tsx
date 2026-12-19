@@ -207,6 +207,27 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
                 from <code className="font-mono">fonts.googleapis.com</code>).
               </li>
               <li>
+                <strong>Bounded Operator-Edge AI (Round 3 Finale):</strong> An optional Gemini API integration (
+                <code className="font-mono">google-genai</code>, env-configured model default{" "}
+                <code className="font-mono">gemini-3.5-flash-lite</code>) operates strictly at the human-input
+                boundary to propose Pydantic-validated shift parameter diffs (
+                <em>Propose → Validate → Supervisor Confirm</em>) and KPI-grounded shift handoff briefs. Every
+                call enforces a 5-second timeout and falls back cleanly to a local deterministic parser/template
+                when <code className="font-mono">GEMINI_API_KEY</code> is unset or offline. Only anonymized{" "}
+                <code className="font-mono">F01–F25</code> family codes, aisle indices, and aggregate KPIs are
+                ever sent externally—zero worker IDs or PII.
+              </li>
+              <li>
+                <strong>Zero-LLM Surge &amp; Barcode Hygiene Layers:</strong> Early-surge alerts run pure
+                NumPy/pandas rolling z-score + EWMA statistics on nightly family demand{" "}
+                <code className="font-mono">W_c(t)</code>. Quarantine Cross-Reference Assist runs strictly
+                deterministic foreign-key joins against <code className="font-mono">slot_master.csv</code> (plus
+                edit-distance candidate fallback)—explicitly refusing generative LLMs on inventory IDs to ensure
+                zero hallucination risk. Core solver modules (<code className="font-mono">physarum.py</code>,{" "}
+                <code className="font-mono">allocator.py</code>, <code className="font-mono">ingest.py</code>,{" "}
+                <code className="font-mono">generate.py</code>) and 30-seed Round 2 benchmarks remain untouched.
+              </li>
+              <li>
                 <strong>AI Support Disclosure:</strong> AI coding assistance was used for scaffolding and
                 UI/test implementation; all mathematical equations, constraints, and empirical outputs were
                 verified by the team via <code className="font-mono">pytest</code> and deterministic checks.

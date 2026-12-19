@@ -144,7 +144,96 @@ export interface HealthResponse {
   status: string;
   service: string;
   benchmark_cached: boolean;
+  ai_copilot_configured?: boolean;
+  ai_model_default?: string;
   simulation_disclaimer: string;
+}
+
+export interface ParamDiffChip {
+  field: string;
+  label: string;
+  before: string;
+  after: string;
+  tone: "teal" | "amber" | "red" | "zinc";
+}
+
+export interface CopilotParseResponse {
+  engine: "gemini_api" | "offline_fallback";
+  model_used: string | null;
+  fallback_reason: string | null;
+  latency_ms: number;
+  reasoning: string;
+  changes: ParamDiffChip[];
+  proposed_params: LiveSimParams;
+  warnings: string[];
+}
+
+export interface ShiftBriefResponse {
+  engine: "gemini_api" | "offline_fallback";
+  model_used: string | null;
+  fallback_reason: string | null;
+  latency_ms: number;
+  headline: string;
+  bullets: string[];
+  watchout: string;
+  grounded_metrics: Record<string, unknown>;
+}
+
+export interface SurgeAlert {
+  family_id: string;
+  family_label: string;
+  temp_zone: string;
+  recent_picks_per_night: number;
+  baseline_picks_per_night: number;
+  ewma_picks_per_night: number;
+  pct_change: number;
+  z_score: number;
+  suggested_beta: number;
+  severity: "high" | "moderate";
+  already_boosted: boolean;
+}
+
+export interface SurgeAlertsResponse {
+  session_id: string;
+  target_night: number;
+  method: string;
+  llm_used: boolean;
+  window_recent_nights: number;
+  window_baseline_nights: number;
+  alerts: SurgeAlert[];
+  note: string;
+}
+
+export interface QuarantineTriageItem {
+  row_index: number;
+  order_id: string;
+  night_day: number;
+  shift_id: number;
+  reason: string;
+  raw_sku_id: string;
+  raw_slot_id: string;
+  resolvable: boolean;
+  resolution_method:
+    | "SLOT_MASTER_EXACT_JOIN"
+    | "SKU_MASTER_SLOT_LOOKUP"
+    | "EDIT_DISTANCE_CANDIDATE"
+    | "UNRESOLVABLE_MANUAL_AUDIT";
+  confidence: number;
+  suggested_sku_id: string | null;
+  suggested_slot_id: string | null;
+  evidence: string;
+}
+
+export interface QuarantineTriageResponse {
+  session_id: string;
+  llm_used: boolean;
+  total_quarantined: number;
+  exact_match_count: number;
+  fuzzy_candidate_count: number;
+  manual_audit_count: number;
+  method_breakdown: Record<string, number>;
+  items: QuarantineTriageItem[];
+  note: string;
 }
 
 export interface UploadedCsvBundle {

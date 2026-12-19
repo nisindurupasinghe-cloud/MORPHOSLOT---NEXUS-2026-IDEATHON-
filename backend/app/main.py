@@ -23,6 +23,21 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .ai_assist import (
+    FAMILY_CATALOG,
+    ApplyQuarantineRequest,
+    CopilotCommandRequest,
+    QuarantineTriageRequest,
+    ShiftBriefRequest,
+    apply_verified_quarantine_resolutions,
+    detect_demand_surges,
+    generate_shift_brief,
+    get_default_gemini_model,
+    get_gemini_key_count,
+    is_gemini_configured,
+    parse_supervisor_command,
+    triage_quarantine_batch,
+)
 from .allocator import (
     allocate_slotting_moves,
     apply_supervisor_overrides,
@@ -129,6 +144,13 @@ class _SessionEntry:
         kpis_before: dict,
         mean_d_coi: float,
         move_budget: int,
+        phys_cfg: Optional[PhysarumConfig] = None,
+        alloc_cfg: Optional[AllocatorConfig] = None,
+        promo_multipliers: Optional[Dict[str, float]] = None,
+        move_cadence: str = "daily",
+        data_label: str = "SYNTHETIC_CALIBRATED_GENERATOR",
+        kpis_after: Optional[dict] = None,
+        baseline_coi: Optional[dict] = None,
     ) -> None:
         self.warehouse = warehouse
         self.batch = batch
@@ -137,10 +159,18 @@ class _SessionEntry:
         self.slot_costs = slot_costs
         self.sku_demand_eff = sku_demand_eff
         self.moves = moves
+        self.latest_moves = list(moves)
         self.blocked_aisles = blocked_aisles
         self.kpis_before = kpis_before
+        self.kpis_after = dict(kpis_after or {})
+        self.baseline_coi = dict(baseline_coi or {"mean_pick_distance_m": mean_d_coi})
         self.mean_d_coi = mean_d_coi
         self.move_budget = move_budget
+        self.phys_cfg = phys_cfg or PhysarumConfig()
+        self.alloc_cfg = alloc_cfg or AllocatorConfig(move_budget=move_budget)
+        self.promo_multipliers = dict(promo_multipliers or {})
+        self.move_cadence = move_cadence
+        self.data_label = data_label
 
 
 # Bounded in-memory LRU session store for supervisor override recalculations
@@ -400,6 +430,12 @@ def _run_pipeline_on_batch(
         ),
     }
 
+    baseline_coi = {
+        "mean_pick_distance_m": mean_d_coi,
+        "aisle_traffic_gini": gini_coi,
+        "moves_used": coi_alloc.moves_used,
+    }
+
     _save_session(
         session_id,
         _SessionEntry(
@@ -414,6 +450,13 @@ def _run_pipeline_on_batch(
             kpis_before=kpis_before,
             mean_d_coi=mean_d_coi,
             move_budget=alloc_cfg.move_budget,
+            phys_cfg=phys_cfg,
+            alloc_cfg=alloc_cfg,
+            promo_multipliers=promo_multipliers,
+            move_cadence=move_cadence,
+            data_label=data_label,
+            kpis_after=kpis_after,
+            baseline_coi=baseline_coi,
         ),
     )
 
@@ -431,11 +474,7 @@ def _run_pipeline_on_batch(
         "master_warnings": batch.master_warnings,
         "kpis_before": kpis_before,
         "kpis_after": kpis_after,
-        "baseline_coi": {
-            "mean_pick_distance_m": mean_d_coi,
-            "aisle_traffic_gini": gini_coi,
-            "moves_used": coi_alloc.moves_used,
-        },
+        "baseline_coi": baseline_coi,
         "top_families": family_summary,
         "moves": [m.model_dump() for m in alloc_res.moves],
         "slotting_moves_csv": csv_str,
@@ -450,6 +489,9 @@ def health() -> dict:
         "status": "ok",
         "service": "MORPHOSLOT",
         "benchmark_cached": BENCHMARK_PATH.exists(),
+        "ai_copilot_configured": is_gemini_configured(),
+        "ai_copilot_key_count": get_gemini_key_count(),
+        "ai_model_default": get_default_gemini_model(),
         "simulation_disclaimer": (
             "Synthetic / calibrated simulation data is clearly labelled and must not be "
             "interpreted as empirical facility savings."
@@ -1107,27 +1149,134 @@ def apply_overrides(req: OverrideRequest) -> dict:
         else pd.DataFrame(columns=SLOTTING_MOVES_COLUMNS)
     )
     before_d = entry.kpis_before["mean_pick_distance_m"]
+    updated_kpis_after = {
+        "mean_pick_distance_m": mean_d,
+        "total_pick_distance_m": tot_d,
+        "aisle_traffic_gini": gini,
+        "perishable_golden_share_pct": perish,
+        "moves_used": moves_used,
+        "budget_compliance": moves_used <= entry.move_budget,
+        "zone_violations": viol,
+        "distance_reduction_vs_before_pct": round(
+            100.0 * (before_d - mean_d) / max(before_d, 1e-9), 2
+        ),
+        "distance_reduction_vs_coi_pct": round(
+            100.0 * (entry.mean_d_coi - mean_d) / max(entry.mean_d_coi, 1e-9), 2
+        ),
+    }
+    entry.latest_moves = list(updated_moves)
+    entry.kpis_after.update(updated_kpis_after)
 
     return {
         "session_id": req.session_id,
         "moves": [m.model_dump() for m in updated_moves],
         "slotting_moves_csv": moves_df.to_csv(index=False),
-        "kpis_after": {
-            "mean_pick_distance_m": mean_d,
-            "total_pick_distance_m": tot_d,
-            "aisle_traffic_gini": gini,
-            "perishable_golden_share_pct": perish,
-            "moves_used": moves_used,
-            "budget_compliance": moves_used <= entry.move_budget,
-            "zone_violations": viol,
-            "distance_reduction_vs_before_pct": round(
-                100.0 * (before_d - mean_d) / max(before_d, 1e-9), 2
-            ),
-            "distance_reduction_vs_coi_pct": round(
-                100.0 * (entry.mean_d_coi - mean_d) / max(entry.mean_d_coi, 1e-9), 2
-            ),
-        },
+        "kpis_after": updated_kpis_after,
     }
+
+
+@app.get("/api/ai/family-catalog")
+def get_ai_family_catalog() -> dict:
+    return {"families": FAMILY_CATALOG}
+
+
+@app.post("/api/ai/parse-command")
+def ai_parse_command(req: CopilotCommandRequest) -> dict:
+    return parse_supervisor_command(req.command, req.current_params).model_dump()
+
+
+@app.post("/api/ai/shift-brief")
+def ai_shift_brief(req: ShiftBriefRequest) -> dict:
+    entry = _SESSION_STORE.get(req.session_id)
+    if entry is None:
+        raise HTTPException(
+            status_code=404, detail="Session expired or not found; re-run simulation."
+        )
+    return generate_shift_brief(
+        session_id=req.session_id,
+        target_night=entry.night_day,
+        kpis_before=entry.kpis_before,
+        kpis_after=entry.kpis_after,
+        baseline_coi=entry.baseline_coi,
+        moves=entry.latest_moves,
+        blocked_aisles=entry.blocked_aisles,
+        promo_multipliers=entry.promo_multipliers,
+        quarantined_rows=entry.batch.summary.quarantined_rows,
+    ).model_dump()
+
+
+@app.get("/api/ai/surge-alerts/{session_id}")
+def ai_surge_alerts(session_id: str) -> dict:
+    entry = _SESSION_STORE.get(session_id)
+    if entry is None:
+        raise HTTPException(
+            status_code=404, detail="Session expired or not found; re-run simulation."
+        )
+    return detect_demand_surges(
+        session_id=session_id,
+        valid_order_lines=entry.batch.valid_order_lines,
+        sku_master=entry.batch.sku_master,
+        target_night=entry.night_day,
+        active_promos=entry.promo_multipliers,
+    ).model_dump()
+
+
+@app.post("/api/ai/quarantine-triage")
+def ai_quarantine_triage(req: QuarantineTriageRequest) -> dict:
+    entry = _SESSION_STORE.get(req.session_id)
+    if entry is None:
+        raise HTTPException(
+            status_code=404, detail="Session expired or not found; re-run simulation."
+        )
+    return triage_quarantine_batch(
+        session_id=req.session_id,
+        batch=entry.batch,
+        max_rows=req.max_rows,
+    ).model_dump()
+
+
+@app.post("/api/ai/apply-quarantine-resolutions")
+def ai_apply_quarantine_resolutions(req: ApplyQuarantineRequest) -> dict:
+    entry = _SESSION_STORE.get(req.session_id)
+    if entry is None:
+        raise HTTPException(
+            status_code=404, detail="Session expired or not found; re-run simulation."
+        )
+    repaired_batch, resolved_count = apply_verified_quarantine_resolutions(
+        batch=entry.batch,
+        approved_row_indices=req.approved_row_indices,
+        approve_all_exact=req.approve_all_exact,
+    )
+    wh_clone = WarehouseModel(
+        graph=copy.deepcopy(entry.warehouse.graph),
+        dock_node=entry.warehouse.dock_node,
+        bay_nodes=list(entry.warehouse.bay_nodes),
+        node_order=list(entry.warehouse.node_order),
+        slots_df=repaired_batch.slot_master.copy(),
+        family_blocks=entry.warehouse.family_blocks,
+        layout=entry.warehouse.layout,
+    )
+    eval_orders_next = (
+        repaired_batch.valid_order_lines
+        if entry.data_label == "USER_UPLOADED_CSV"
+        else entry.eval_orders
+    )
+    new_sid = f"tri-{uuid.uuid4().hex[:12]}"
+    result = _run_pipeline_on_batch(
+        wh=wh_clone,
+        batch=repaired_batch,
+        eval_orders=eval_orders_next,
+        target_night=entry.night_day,
+        phys_cfg=entry.phys_cfg,
+        alloc_cfg=entry.alloc_cfg,
+        blocked_aisles=entry.blocked_aisles,
+        promo_multipliers=entry.promo_multipliers,
+        move_cadence=entry.move_cadence,
+        session_id=new_sid,
+        data_label=entry.data_label,
+    )
+    result["resolved_quarantine_rows"] = resolved_count
+    return result
 
 
 @app.post("/api/verify-milp")

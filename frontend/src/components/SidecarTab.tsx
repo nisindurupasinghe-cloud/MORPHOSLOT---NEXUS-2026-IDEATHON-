@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Upload,
   X,
@@ -19,10 +21,13 @@ import {
 import {
   LiveSimParams,
   LiveSimResponse,
+  QuarantineTriageResponse,
   SlottingMove,
+  SurgeAlertsResponse,
   ToastMessage,
   UploadedCsvBundle,
 } from "../types";
+import { SupervisorCopilotBar } from "./SupervisorCopilotBar";
 import { WarehouseMap } from "./WarehouseMap";
 
 interface SidecarTabProps {
@@ -41,6 +46,7 @@ interface SidecarTabProps {
   onApplyOverrides: (rejectedSeqs: number[]) => Promise<void>;
   onToggleBlockedAisle: (aisleNum: number) => void;
   onOpenSimulator?: () => void;
+  onSimDataReplace?: (next: LiveSimResponse) => void;
   onNotify: (tone: ToastMessage["tone"], text: string) => void;
 }
 
@@ -50,6 +56,34 @@ const ALL_FAMILIES = Array.from(
   { length: 25 },
   (_, i) => `F${String(i + 1).padStart(2, "0")}`
 );
+
+const FAMILY_LABELS: Record<string, string> = {
+  F01: "Chilled Dairy & Milk",
+  F02: "Fresh Produce & Greens",
+  F03: "Cold Beverages & Juices",
+  F04: "Chilled Meats & Seafood",
+  F05: "Bakery & Short-Shelf Deli",
+  F06: "Rice, Grains & Staples",
+  F07: "Cooking Oils & Spices",
+  F08: "Packaged Snacks & Biscuits",
+  F09: "Tea, Coffee & Dry Beverages",
+  F10: "Canned & Preserved Foods",
+  F11: "Personal Care & Toiletries",
+  F12: "Household Cleaning & Laundry",
+  F13: "Baby Care & Nutrition",
+  F14: "Paper Goods & Disposables",
+  F15: "Breakfast Cereals & Spreads",
+  F16: "Health & OTC Wellness",
+  F17: "Pet Food & Supplies",
+  F18: "Seasonal & Festival Packs",
+  F19: "Home & Kitchen Essentials",
+  F20: "Stationery & General Merch",
+  F21: "Bulk Bottled Water & Cases",
+  F22: "Bulk Sugar, Flour & Sacks",
+  F23: "Bulk Detergents & Drums",
+  F24: "Hardware & Heavy Cartons",
+  F25: "Bulk Agro & Multi-Pack Cases",
+};
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -78,6 +112,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   onApplyOverrides,
   onToggleBlockedAisle,
   onOpenSimulator,
+  onSimDataReplace,
   onNotify,
 }) => {
   const [inputMode, setInputMode] = useState<"synthetic" | "csv">("synthetic");
@@ -108,6 +143,11 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   const [lastSubmittedJson, setLastSubmittedJson] = useState<string>(() =>
     JSON.stringify(defaultParams)
   );
+  const [triageData, setTriageData] = useState<QuarantineTriageResponse | null>(null);
+  const [triageLoading, setTriageLoading] = useState<boolean>(false);
+  const [triageApplying, setTriageApplying] = useState<boolean>(false);
+  const [surgeData, setSurgeData] = useState<SurgeAlertsResponse | null>(null);
+  const [surgeLoading, setSurgeLoading] = useState<boolean>(false);
   const budgetDebounceRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -125,6 +165,11 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     );
     setQuarantineReasonFilter("ALL");
   }, [simData]);
+
+  useEffect(() => {
+    setTriageData(null);
+    setSurgeData(null);
+  }, [simData?.session_id]);
 
   useEffect(() => {
     const entries = Object.entries(params.promo_family_multipliers ?? {});
@@ -266,10 +311,11 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     onParamsChange(next);
   };
 
-  const triggerQuickPromo = (familyId: string) => {
+  const triggerQuickPromo = (familyId: string, customMult = 2.0) => {
     const isAlreadyBoosted =
-      (params.promo_family_multipliers?.[familyId] ?? 1.0) >= 2.0;
-    const nextMult = isAlreadyBoosted ? 1.0 : 2.0;
+      (params.promo_family_multipliers?.[familyId] ?? 1.0) > 1.0 &&
+      Math.abs((params.promo_family_multipliers?.[familyId] ?? 1.0) - customMult) < 0.05;
+    const nextMult = isAlreadyBoosted ? 1.0 : customMult;
     setPromoFamily(familyId);
     setPromoMult(nextMult);
     const next: LiveSimParams = {
@@ -282,6 +328,98 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
       void onUploadCsvs(uploadedFiles, next);
     } else {
       void onRunSim(next);
+    }
+  };
+
+  const handleApplyCopilotParams = async (nextParams: LiveSimParams) => {
+    setSelectedMove(null);
+    onParamsChange(nextParams);
+    setLastSubmittedJson(JSON.stringify(nextParams));
+    if (simData?.data_source === "USER_UPLOADED_CSV" && uploadedFiles) {
+      await onUploadCsvs(uploadedFiles, nextParams);
+    } else {
+      await onRunSim(nextParams);
+    }
+  };
+
+  const handleRunQuarantineTriage = async () => {
+    if (!simData) return;
+    setTriageLoading(true);
+    try {
+      const res = await fetch("/api/ai/quarantine-triage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: simData.session_id, max_rows: 50 }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(errBody.detail || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as QuarantineTriageResponse;
+      setTriageData(data);
+    } catch (err) {
+      onNotify(
+        "error",
+        err instanceof Error ? err.message : "Quarantine cross-reference failed"
+      );
+    } finally {
+      setTriageLoading(false);
+    }
+  };
+
+  const handleApproveExactQuarantine = async () => {
+    if (!simData || !triageData) return;
+    setTriageApplying(true);
+    try {
+      const res = await fetch("/api/ai/apply-quarantine-resolutions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: simData.session_id,
+          approve_all_exact: true,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(errBody.detail || `HTTP ${res.status}`);
+      }
+      const nextSim = (await res.json()) as LiveSimResponse & {
+        resolved_quarantine_rows?: number;
+      };
+      onSimDataReplace?.(nextSim);
+      setTriageData(null);
+      onNotify(
+        "success",
+        `Applied ${nextSim.resolved_quarantine_rows ?? 0} deterministic slot_master matches and re-ran solver`
+      );
+    } catch (err) {
+      onNotify(
+        "error",
+        err instanceof Error ? err.message : "Failed to apply quarantine matches"
+      );
+    } finally {
+      setTriageApplying(false);
+    }
+  };
+
+  const handleDetectSurges = async () => {
+    if (!simData) return;
+    setSurgeLoading(true);
+    try {
+      const res = await fetch(`/api/ai/surge-alerts/${simData.session_id}`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(errBody.detail || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as SurgeAlertsResponse;
+      setSurgeData(data);
+    } catch (err) {
+      onNotify(
+        "error",
+        err instanceof Error ? err.message : "Surge detection failed"
+      );
+    } finally {
+      setSurgeLoading(false);
     }
   };
 
@@ -356,6 +494,14 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     if (quarantineReasonFilter === "ALL") return rows;
     return rows.filter((r) => r.reason === quarantineReasonFilter);
   }, [simData?.ingestion_summary.quarantine_sample, quarantineReasonFilter]);
+
+  const triageByRowIndex = useMemo(() => {
+    const map = new Map<number, QuarantineTriageResponse["items"][number]>();
+    for (const item of triageData?.items ?? []) {
+      map.set(item.row_index, item);
+    }
+    return map;
+  }, [triageData]);
 
   const warningsKey = (simData?.master_warnings ?? []).join("|");
   const showWarnings =
@@ -928,6 +1074,15 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
         )}
       </section>
 
+      {/* Bounded Supervisor Copilot (Gemini API + Offline Fallback) */}
+      <SupervisorCopilotBar
+        params={params}
+        simData={simData}
+        loading={loading}
+        onApplyProposedParams={handleApplyCopilotParams}
+        onNotify={onNotify}
+      />
+
       {/* Master Warnings Banner */}
       {showWarnings && simData && (
         <div className="rounded-lg border border-zinc-200 border-l-4 border-l-amber-700 bg-white px-4 py-3 text-xs text-zinc-800 flex items-start justify-between gap-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
@@ -1469,36 +1624,80 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     order lines (unresolved rows are never guessed).
                   </span>
 
-                  {quarantineReasons.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        triageLoading ||
+                        simData.ingestion_summary.quarantined_rows === 0
+                      }
+                      onClick={() => void handleRunQuarantineTriage()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-zinc-800 transition-colors"
+                    >
+                      {triageLoading ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-700" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
+                      )}
+                      Cross-Reference Assist (No LLM)
+                    </button>
+
+                    {triageData && triageData.exact_match_count > 0 && (
                       <button
                         type="button"
-                        onClick={() => setQuarantineReasonFilter("ALL")}
-                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                          quarantineReasonFilter === "ALL"
-                            ? "bg-zinc-900 text-white border-zinc-900"
-                            : "bg-zinc-50 text-zinc-600 border-zinc-200"
+                        disabled={triageApplying || loading}
+                        onClick={() => void handleApproveExactQuarantine()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white transition-colors"
+                      >
+                        {triageApplying ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        Approve Exact Matches ({triageData.exact_match_count})
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {triageData && (
+                  <div className="rounded-md bg-teal-50/50 border border-teal-200 px-3 py-2 text-[11px] text-teal-950 flex flex-wrap items-center justify-between gap-2">
+                    <span>{triageData.note}</span>
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-teal-200 text-teal-800 font-semibold">
+                      Zero LLM · Zero Hallucination Risk
+                    </span>
+                  </div>
+                )}
+
+                {quarantineReasons.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setQuarantineReasonFilter("ALL")}
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                        quarantineReasonFilter === "ALL"
+                          ? "bg-zinc-900 text-white border-zinc-900"
+                          : "bg-zinc-50 text-zinc-600 border-zinc-200"
+                      }`}
+                    >
+                      Sample ({simData.ingestion_summary.quarantine_sample.length})
+                    </button>
+                    {quarantineReasons.map(([reason, count]) => (
+                      <button
+                        key={reason}
+                        type="button"
+                        onClick={() => setQuarantineReasonFilter(reason)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                          quarantineReasonFilter === reason
+                            ? "bg-amber-700 text-white border-amber-800"
+                            : "bg-zinc-50 text-zinc-700 border-zinc-200"
                         }`}
                       >
-                        Sample ({simData.ingestion_summary.quarantine_sample.length})
+                        {reason} ({count})
                       </button>
-                      {quarantineReasons.map(([reason, count]) => (
-                        <button
-                          key={reason}
-                          type="button"
-                          onClick={() => setQuarantineReasonFilter(reason)}
-                          className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
-                            quarantineReasonFilter === reason
-                              ? "bg-amber-700 text-white border-amber-800"
-                              : "bg-zinc-50 text-zinc-700 border-zinc-200"
-                          }`}
-                        >
-                          {reason} ({count})
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
 
                 <div className="overflow-y-auto max-h-72 border border-zinc-200 rounded-md telemetry-scroll">
                   <table className="w-full text-xs text-left tabular-nums">
@@ -1508,31 +1707,83 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                         <th className="py-2 px-3">Night / Shift</th>
                         <th className="py-2 px-3">Raw SKU / Slot</th>
                         <th className="py-2 px-3">Reason</th>
+                        {triageData && (
+                          <>
+                            <th className="py-2 px-3">Suggested Fix</th>
+                            <th className="py-2 px-3">Evidence</th>
+                          </>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
-                      {filteredQuarantine.slice(0, 30).map((q) => (
-                        <tr key={q.row_index} className="hover:bg-zinc-50">
-                          <td className="py-1.5 px-3 font-mono text-zinc-800">
-                            {q.order_id}
-                          </td>
-                          <td className="py-1.5 px-3 font-mono text-zinc-500">
-                            N{q.night_day} · S{q.shift_id}
-                          </td>
-                          <td className="py-1.5 px-3 font-mono text-zinc-600">
-                            {q.raw_sku_id || "<empty>"} /{" "}
-                            {q.raw_slot_id || "<empty>"}
-                          </td>
-                          <td className="py-1.5 px-3">
-                            <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-800 font-mono text-[10px] font-medium">
-                              {q.reason}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      {filteredQuarantine.slice(0, 30).map((q) => {
+                        const tItem = triageByRowIndex.get(q.row_index);
+                        return (
+                          <tr key={q.row_index} className="hover:bg-zinc-50">
+                            <td className="py-1.5 px-3 font-mono text-zinc-800">
+                              {q.order_id}
+                            </td>
+                            <td className="py-1.5 px-3 font-mono text-zinc-500">
+                              N{q.night_day} · S{q.shift_id}
+                            </td>
+                            <td className="py-1.5 px-3 font-mono text-zinc-600">
+                              {q.raw_sku_id || "<empty>"} /{" "}
+                              {q.raw_slot_id || "<empty>"}
+                            </td>
+                            <td className="py-1.5 px-3">
+                              <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-800 font-mono text-[10px] font-medium">
+                                {q.reason}
+                              </span>
+                            </td>
+                            {triageData && (
+                              <>
+                                <td className="py-1.5 px-3 font-mono text-[11px]">
+                                  {tItem?.resolvable ? (
+                                    <span className="text-teal-800 font-semibold">
+                                      {tItem.suggested_sku_id} /{" "}
+                                      {tItem.suggested_slot_id}
+                                    </span>
+                                  ) : (
+                                    <span className="text-zinc-400">
+                                      Manual Audit
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-1.5 px-3 text-[11px] text-zinc-600">
+                                  {tItem ? (
+                                    <span
+                                      className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                                        tItem.confidence === 1
+                                          ? "bg-teal-50 text-teal-800 border-teal-200"
+                                          : tItem.resolvable
+                                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                                          : "bg-zinc-100 text-zinc-600 border-zinc-200"
+                                      }`}
+                                      title={tItem.evidence}
+                                    >
+                                      {tItem.confidence === 1
+                                        ? "Slot Master Match (100%)"
+                                        : tItem.resolvable
+                                        ? `Edit Dist (${Math.round(
+                                            tItem.confidence * 100
+                                          )}%)`
+                                        : "Unresolvable"}
+                                    </span>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                              </>
+                            )}
+                          </tr>
+                        );
+                      })}
                       {filteredQuarantine.length === 0 && (
                         <tr>
-                          <td colSpan={4} className="py-8 text-center text-zinc-500">
+                          <td
+                            colSpan={triageData ? 6 : 4}
+                            className="py-8 text-center text-zinc-500"
+                          >
                             Zero unresolved rows in this batch.
                           </td>
                         </tr>
@@ -1551,16 +1802,84 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     Top demand families driving sink loads w<sub>l</sub>(t) on Night{" "}
                     {simData.target_night}. Click <strong>2× Boost</strong> to pre-warm a scheduled promo.
                   </span>
-                  {activePromoCount > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-800">
-                      <Flame className="w-3.5 h-3.5 text-amber-700" />
-                      Active:{" "}
-                      {Object.entries(params.promo_family_multipliers)
-                        .map(([k, v]) => `${k} (${v}×)`)
-                        .join(", ")}
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={surgeLoading}
+                      onClick={() => void handleDetectSurges()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-zinc-800 transition-colors"
+                    >
+                      {surgeLoading ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-700" />
+                      ) : (
+                        <Activity className="w-3.5 h-3.5 text-teal-700" />
+                      )}
+                      Detect Demand Surges (z-score)
+                    </button>
+                    {activePromoCount > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-800">
+                        <Flame className="w-3.5 h-3.5 text-amber-700" />
+                        Active:{" "}
+                        {Object.entries(params.promo_family_multipliers)
+                          .map(([k, v]) => `${k} (${v}×)`)
+                          .join(", ")}
+                      </span>
+                    )}
+                  </div>
                 </div>
+
+                {surgeData && (
+                  <div className="rounded-md border border-zinc-200 bg-zinc-50/80 p-3 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-zinc-700">
+                        {surgeData.note}
+                      </span>
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-zinc-200 text-teal-800">
+                        Deterministic Statistical ML · Zero LLM
+                      </span>
+                    </div>
+                    {surgeData.alerts.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {surgeData.alerts.map((al) => (
+                          <div
+                            key={al.family_id}
+                            className={`rounded-md border p-2.5 flex items-center justify-between gap-2 ${
+                              al.severity === "high"
+                                ? "bg-amber-50/70 border-amber-300"
+                                : "bg-white border-zinc-200"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-bold text-zinc-900">
+                                  {al.family_id}
+                                </span>
+                                <span className="text-[10px] font-mono px-1 rounded bg-white/80 border border-zinc-200 text-zinc-700">
+                                  z={al.z_score.toFixed(2)} · +{al.pct_change.toFixed(0)}%
+                                </span>
+                              </div>
+                              <div className="text-[10.5px] text-zinc-600 truncate">
+                                {al.family_label}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() =>
+                                triggerQuickPromo(al.family_id, al.suggested_beta)
+                              }
+                              className="px-2 py-1 rounded text-[10px] font-semibold bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white whitespace-nowrap shrink-0"
+                            >
+                              {al.already_boosted
+                                ? "Boosted"
+                                : `Pre-Warm β=${al.suggested_beta.toFixed(1)}×`}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5 tabular-nums">
                   {(() => {
@@ -1586,7 +1905,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                               : "bg-zinc-50/70 border-zinc-200"
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1 mb-1.5">
+                          <div className="flex items-center justify-between gap-1 mb-0.5">
                             <span className="font-mono font-bold text-zinc-900">
                               {fam.family_id}
                             </span>
@@ -1600,8 +1919,16 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                                   : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400"
                               }`}
                             >
-                              {isBoosted ? "β=2× On" : "2× Boost"}
+                              {isBoosted
+                                ? `β=${params.promo_family_multipliers[fam.family_id]}× On`
+                                : "2× Boost"}
                             </button>
+                          </div>
+                          <div
+                            className="text-[10px] text-zinc-500 truncate mb-1.5"
+                            title={FAMILY_LABELS[fam.family_id] ?? ""}
+                          >
+                            {FAMILY_LABELS[fam.family_id] ?? "Product Family"}
                           </div>
                           <div className="w-full h-1.5 bg-zinc-200 rounded-full overflow-hidden mb-1">
                             <div

@@ -627,6 +627,7 @@ export const App: React.FC = () => {
                 onApplyOverrides={handleApplyOverrides}
                 onToggleBlockedAisle={handleToggleBlockedAisle}
                 onOpenSimulator={handleOpenInSimulator}
+                onSimDataReplace={setSimData}
                 onNotify={notify}
               />
             )}
