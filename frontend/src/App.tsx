@@ -672,7 +672,7 @@ export const App: React.FC = () => {
             MORPHOSLOT · Team Fade · NEXUS 2026
           </span>
           <span className="font-mono text-[10px] text-zinc-400">
-            Aggregate slot policy · Hard Z_s locks · Fixed S-shape routing
+            Aggregate slot policy · Hard zone &amp; weight locks · Fixed S-shape routing
           </span>
         </div>
       </footer>

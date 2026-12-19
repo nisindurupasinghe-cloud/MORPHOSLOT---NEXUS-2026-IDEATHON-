@@ -26,6 +26,67 @@ function slotIdToBayNode(slotId: string): string {
   return `B_${aisle}_${bay}`;
 }
 
+const CROSS_AISLE_NAMES: Record<number, string> = {
+  0: "Front Cross",
+  1: "Mid Cross",
+  2: "Rear Cross",
+};
+
+type ParsedNodeId =
+  | { kind: "dock" }
+  | { kind: "bay"; aisle: string; bay: number }
+  | { kind: "cross"; aisle: string; crossName: string }
+  | { kind: "raw"; raw: string };
+
+function parseNodeId(nodeId: string): ParsedNodeId {
+  if (nodeId === "DOCK") return { kind: "dock" };
+  const bayMatch = /^B_(\d+)_(\d+)$/.exec(nodeId);
+  if (bayMatch) {
+    return {
+      kind: "bay",
+      aisle: `A${bayMatch[1].padStart(2, "0")}`,
+      bay: Number(bayMatch[2]),
+    };
+  }
+  const crossMatch = /^[XJ]_(\d+)_(\d+)$/.exec(nodeId);
+  if (crossMatch) {
+    const idx = Number(crossMatch[2]);
+    return {
+      kind: "cross",
+      aisle: `A${crossMatch[1].padStart(2, "0")}`,
+      crossName: CROSS_AISLE_NAMES[idx] ?? `Cross ${idx + 1}`,
+    };
+  }
+  return { kind: "raw", raw: nodeId };
+}
+
+function formatManagerNodeLabel(nodeId: string): string {
+  const parsed = parseNodeId(nodeId);
+  if (parsed.kind === "dock") return "Loading Dock";
+  if (parsed.kind === "bay") return `Aisle ${parsed.aisle} · Bay ${parsed.bay}`;
+  if (parsed.kind === "cross") return `Aisle ${parsed.aisle} · ${parsed.crossName}`;
+  return parsed.raw;
+}
+
+function formatManagerEdgeLabel(source: string, target: string): string {
+  const u = parseNodeId(source);
+  const v = parseNodeId(target);
+  const part = (p: ParsedNodeId) =>
+    p.kind === "bay" ? `Bay ${p.bay}` : p.kind === "cross" ? p.crossName : "";
+
+  if (
+    (u.kind === "bay" || u.kind === "cross") &&
+    (v.kind === "bay" || v.kind === "cross") &&
+    u.aisle === v.aisle
+  ) {
+    return `Aisle ${u.aisle} · ${part(u)} ↔ ${part(v)}`;
+  }
+  if (u.kind === "cross" && v.kind === "cross" && u.crossName === v.crossName) {
+    return `${u.crossName} · ${u.aisle} ↔ ${v.aisle}`;
+  }
+  return `${formatManagerNodeLabel(source)} ↔ ${formatManagerNodeLabel(target)}`;
+}
+
 const COLOR_STOPS: [number, [number, number, number]][] = [
   [0.0, [153, 246, 228]], // #99F6E4 pale teal (best accessibility / lowest C_l)
   [0.35, [20, 184, 166]], // #14B8A6 muted teal
@@ -120,13 +181,34 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
     return { min: Math.min(...vals), max: Math.max(...vals) };
   }, [nodes]);
 
+  const sortedBayCosts = useMemo(() => {
+    return nodes
+      .filter((n) => n.kind === "bay")
+      .map((n) => n.accessibility_cost)
+      .sort((a, b) => a - b);
+  }, [nodes]);
+
+  const accessPercentile = (cost: number): number => {
+    const n = sortedBayCosts.length;
+    if (n <= 1) return 0;
+    let lt = 0;
+    let eq = 0;
+    for (let i = 0; i < n; i++) {
+      const v = sortedBayCosts[i];
+      if (v < cost) lt++;
+      else if (v === cost) eq++;
+      else break;
+    }
+    const rank = eq > 0 ? lt + 0.5 * (eq - 1) : lt;
+    return Math.max(0, Math.min(1, rank / (n - 1)));
+  };
+
   const accessBucket = (cost: number): string => {
-    const span = Math.max(metricRange.max - metricRange.min, 1e-6);
-    const t = (cost - metricRange.min) / span;
-    if (t < 0.25) return "Prime";
-    if (t < 0.5) return "Near Dock";
-    if (t < 0.78) return "Standard";
-    return "Far";
+    const p = accessPercentile(cost);
+    if (p < 0.25) return "Fastest Access";
+    if (p < 0.5) return "Good Access";
+    if (p < 0.75) return "Standard";
+    return "Slow / Far";
   };
 
   const trafficBucket = (load: number): string => {
@@ -141,7 +223,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
     if (edge.blocked) return { text: "Blocked", colorClass: "text-red-300" };
     const ratio = Math.abs(edge.flux) / Math.max(edge.capacity, 1);
     if (ratio > 0.85) return { text: "Congested", colorClass: "text-amber-300" };
-    if (edge.conductivity > 1.25) return { text: "High Traffic", colorClass: "text-teal-300" };
+    if (edge.conductivity > 1.25) return { text: "Busy Path", colorClass: "text-teal-300" };
     return { text: "Clear", colorClass: "text-zinc-200" };
   };
 
@@ -223,6 +305,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
   const sy = (y: number) => padTop + (80 - y) * scaleY; // y=0 dock at bottom
 
   const bayColor = (n: NodeState) => {
+    if (managerMode) {
+      return interpolateColor(accessPercentile(n.accessibility_cost));
+    }
     const val = metricValue(n);
     const span = Math.max(metricRange.max - metricRange.min, 1e-6);
     return interpolateColor((val - metricRange.min) / span);
@@ -235,7 +320,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return;
     setHoverInfo({
-      x: Math.min(Math.max(e.clientX - rect.left + 12, 12), rect.width - 230),
+      x: Math.min(Math.max(e.clientX - rect.left + 12, 12), rect.width - 248),
       y: Math.min(Math.max(e.clientY - rect.top - 12, 12), rect.height - 96),
       ...payload,
     });
@@ -708,14 +793,14 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
         {hoverInfo && (
           <div
             style={{ left: hoverInfo.x, top: hoverInfo.y }}
-            className="pointer-events-none absolute z-30 w-56 rounded-md bg-zinc-950/95 border border-zinc-700 px-3 py-2 text-[11px] text-zinc-200 shadow-lg tabular-nums"
+            className="pointer-events-none absolute z-30 w-60 rounded-md bg-zinc-950/95 border border-zinc-700 px-3 py-2 text-[11px] text-zinc-200 shadow-lg tabular-nums"
           >
             {hoverInfo.node ? (
               managerMode ? (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-white">
-                      {hoverInfo.node.node_id}
+                    <span className="font-semibold text-white">
+                      {formatManagerNodeLabel(hoverInfo.node.node_id)}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-teal-300 text-[9px] font-semibold">
                       {formatZoneName(hoverInfo.node.zone_type)}
@@ -784,8 +869,8 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                       );
                     })()}
                   </div>
-                  <div className="text-[10.5px] text-zinc-400 font-mono">
-                    {hoverInfo.edge.source} ↔ {hoverInfo.edge.target}
+                  <div className="text-[10.5px] text-zinc-300">
+                    {formatManagerEdgeLabel(hoverInfo.edge.source, hoverInfo.edge.target)}
                   </div>
                 </div>
               ) : (
@@ -834,7 +919,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
           </span>
           <span className={managerMode ? "text-teal-300 font-medium" : "font-mono text-teal-300"}>
             {managerMode
-              ? "Near Dock"
+              ? "Fastest Access"
               : `${metricRange.min.toFixed(2)}${layerUnit}`}
           </span>
           <div
@@ -846,7 +931,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
           />
           <span className={managerMode ? "text-zinc-300 font-medium" : "font-mono text-zinc-300"}>
             {managerMode
-              ? "Far"
+              ? "Slow / Far"
               : `${metricRange.max.toFixed(2)}${layerUnit}`}
           </span>
         </div>
@@ -864,7 +949,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-4 h-1 rounded-full bg-amber-600 inline-block" />
-            {managerMode ? "High Traffic" : "Load >85% Cap"}
+            {managerMode ? "Congested" : "Load >85% Cap"}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-4 h-0.5 border-b-2 border-dashed border-red-500 inline-block" />
@@ -886,9 +971,17 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
       {selectedNode && (
         <div className="px-4 py-3 bg-zinc-50 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
           <div className="flex flex-wrap items-center gap-4">
-            <span className="inline-flex items-center gap-1.5 font-mono font-bold text-zinc-900">
+            <span
+              className={`inline-flex items-center gap-1.5 ${
+                managerMode
+                  ? "font-semibold text-zinc-900"
+                  : "font-mono font-bold text-zinc-900"
+              }`}
+            >
               <MapPin className="w-3.5 h-3.5 text-teal-700" />
-              {selectedNode.node_id}
+              {managerMode
+                ? formatManagerNodeLabel(selectedNode.node_id)
+                : selectedNode.node_id}
             </span>
             <span className="px-2 py-0.5 rounded bg-zinc-200 text-zinc-800 font-semibold text-[11px]">
               {managerMode

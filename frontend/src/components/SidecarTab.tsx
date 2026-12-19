@@ -582,62 +582,48 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             </button>
           </div>
 
-          {isManager ? (
-            <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+          <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+            {isManager && (
               <span className="text-xs text-zinc-500 hidden sm:inline">
                 {simData?.data_source === "USER_UPLOADED_CSV"
                   ? `Custom Facility (WMS CSV) · ${cadenceLabel}`
                   : `Active Facility · ${params.num_skus.toLocaleString()} SKUs · ${cadenceLabel}`}
               </span>
-              <button
-                type="button"
-                disabled={surgeLoading || !simData}
-                onClick={() => void handleDetectSurges()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-zinc-700 transition-colors"
-              >
-                {surgeLoading ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-700" />
-                ) : (
-                  <Activity className="w-3.5 h-3.5 text-teal-700" />
-                )}
-                Check Early Surges
-                {surgeData && surgeData.alerts.length > 0 && (
-                  <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
-                    {surgeData.alerts.length}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setFacilityModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white shadow-sm transition-colors"
-              >
-                <Warehouse className="w-3.5 h-3.5" />
-                Facility Setup
-              </button>
-            </div>
-          ) : (
+            )}
+            <button
+              type="button"
+              disabled={surgeLoading || !simData}
+              onClick={() => void handleDetectSurges()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-zinc-700 transition-colors"
+            >
+              {surgeLoading ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-700" />
+              ) : (
+                <Activity className="w-3.5 h-3.5 text-teal-700" />
+              )}
+              Check Early Surges
+              {surgeData && surgeData.alerts.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                  {surgeData.alerts.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setFacilityModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 transition-colors ml-auto"
+              className={
+                isManager
+                  ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white shadow-sm transition-colors"
+                  : "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 transition-colors"
+              }
             >
-              <Warehouse className="w-3.5 h-3.5 text-teal-700" />
+              <Warehouse
+                className={isManager ? "w-3.5 h-3.5" : "w-3.5 h-3.5 text-teal-700"}
+              />
               Facility Setup
             </button>
-          )}
-        </div>
-
-        {/* Manager-only blocked-aisle status note */}
-        {isManager && params.blocked_aisles.length > 0 && (
-          <div className="rounded-md bg-amber-50/80 border border-amber-200 px-3 py-2 text-xs text-amber-950">
-            Blocked aisles active (
-            {params.blocked_aisles
-              .map((a) => `A${String(a).padStart(2, "0")}`)
-              .join(", ")}
-            ): pick routes and relocations automatically route around blocked aisles.
           </div>
-        )}
+        </div>
 
         {/* Engineer / Audit View Full Controls */}
         {!isManager && (
@@ -764,12 +750,39 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                 ? `Uploaded WMS CSV snapshot (Night ${simData.target_night}). See Benchmarks for Seed 42 multi-night post-flip averages and 30-seed paired medians.`
                 : `Single-night snapshot (Night ${simData?.target_night ?? params.target_night}, Seed ${params.seed}). See Benchmarks for Seed 42 multi-night post-flip averages and 30-seed paired medians.`}
             </p>
+          </div>
+        )}
 
-            {params.blocked_aisles.length > 0 && (
-              <div className="rounded-md bg-amber-50/80 border border-amber-200 px-3 py-2 text-[11px] text-amber-950">
-                Note: On the blocked night itself, the layout has not yet adapted to the sudden obstruction (+0.33% vs ABC / +1.08% vs COI); recovery gains (−2.32% vs ABC) appear over the following nights (see Benchmarks).
-              </div>
-            )}
+        {/* Unified blocked-aisle status note (Manager + Engineer views) */}
+        {params.blocked_aisles.length > 0 && (
+          <div
+            className={`rounded-md bg-amber-50/80 border border-amber-200 px-3 py-2 text-amber-950 ${
+              isManager ? "text-xs" : "text-[11px]"
+            }`}
+          >
+            {(() => {
+              const blockedLabel = params.blocked_aisles
+                .map((a) => `A${String(a).padStart(2, "0")}`)
+                .join(", ");
+              if (isManager) {
+                return `Blocked aisles active (${blockedLabel}): pick routes and relocations automatically route around blocked aisles. Because the layout has not yet adapted on the blocked night itself, distance improvements appear over the following nights.`;
+              }
+              const isA10Only =
+                params.blocked_aisles.length === 1 &&
+                params.blocked_aisles[0] === 10;
+              const liveDeltaSuffix =
+                !loading && simData && !hasPendingParamChanges
+                  ? ` (${formatWalkDeltaPct(
+                      simData.kpis_after.distance_reduction_vs_before_pct
+                    )} vs ABC / ${formatWalkDeltaPct(
+                      simData.kpis_after.distance_reduction_vs_coi_pct
+                    )} vs COI)`
+                  : "";
+              const benchNote = isA10Only
+                ? " (−2.32% vs ABC in Seed 42 A10 benchmark; see Benchmarks)"
+                : " (see Benchmarks)";
+              return `Blocked aisles active (${blockedLabel}): pick routes and relocations route around blocked aisles. On the blocked night itself, the layout has not yet adapted to the sudden obstruction${liveDeltaSuffix}; recovery gains appear over the following nights${benchNote}.`;
+            })()}
           </div>
         )}
 

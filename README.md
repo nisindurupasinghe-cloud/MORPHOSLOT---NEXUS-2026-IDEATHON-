@@ -17,7 +17,7 @@ MORPHOSLOT is a nightly batch warehouse slotting optimization sidecar built for 
 1. **Live Sidecar (`#sidecar`):** Inspect the ~8,000 m² floor map, toggle scenarios (`Normal`, `+30% Surge`, `Blocked A10`, `15% Bad Barcodes`) or click any aisle header (`A01–A20`), adjust **Move Budget `M`**, verify `Zone / Wt` (`Z_s`) badges in the **Relocation Checklist**, uncheck/override moves, and export `slotting_moves.csv`.
 2. **Simulator (`#simulator`):** Scrub or play the 20-night seasonal flip in 2.5D/2D (`1,200` SKUs / `160` ord/n interactive scale) and switch to **Order Picker Race** for side-by-side S-shape route comparisons (`Static ABC` vs. `MORPHOSLOT` @ `1.2 m/s`).
 3. **Benchmarks (`#benchmarks`):** Review Seed 42 Normal & Stress cards, 30-seed paired walk distance & Gini Pareto charts, **Stress & Sensitivity** (`0%–30%` bad barcode degradation & Move-Budget `M` curve), and **Statistical Tables** (Wilcoxon + Bonferroni `k = 2`).
-4. **Live Exact MILP (`#nature`):** Inspect the coupled Kirchhoff–Euler equations and click **Run Live Exact MILP** to solve a fresh PuLP + HiGHS sub-instance and verify optimality gap and `0` constraint violations.
+4. **Method & MILP (`#nature`):** Inspect the coupled Kirchhoff–Euler equations and click **Run Live Exact MILP** to solve a fresh PuLP + HiGHS sub-instance and verify optimality gap and `0` constraint violations.
 5. **CSV Upload (`#sidecar` → `Upload CSV`):** Download the three sample tables (`sku_master.csv`, `slot_master.csv`, `order_lines.csv`), upload them back into the pipeline, and inspect the **Quarantine Queue** alongside updated slotting moves.
 
 ---
