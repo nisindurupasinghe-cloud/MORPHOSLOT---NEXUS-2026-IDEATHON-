@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { AlertOctagon, ArrowUpRight, Ban, Eye, Layers, MapPin, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { EdgeState, NodeState, SlottingMove } from "../types";
+import { formatZoneName } from "../utils/managerLabels";
 
 type ColorLayer = "cost" | "pressure" | "load";
 
@@ -11,6 +12,7 @@ interface WarehouseMapProps {
   selectedMove: SlottingMove | null;
   blockedAisles: number[];
   loading?: boolean;
+  managerMode?: boolean;
   onToggleBlockedAisle?: (aisleNum: number) => void;
   onOpenSimulator?: () => void;
 }
@@ -74,6 +76,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
   selectedMove,
   blockedAisles,
   loading = false,
+  managerMode = false,
   onToggleBlockedAisle,
   onOpenSimulator,
 }) => {
@@ -88,6 +91,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
   } | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const effectiveLayer: ColorLayer = managerMode ? "cost" : colorLayer;
 
   const nodeById = useMemo(() => {
     const m = new Map<string, NodeState>();
@@ -98,8 +102,8 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
   const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null;
 
   const metricValue = (n: NodeState): number => {
-    if (colorLayer === "pressure") return n.pressure;
-    if (colorLayer === "load") return n.sink_load;
+    if (effectiveLayer === "pressure") return n.pressure;
+    if (effectiveLayer === "load") return n.sink_load;
     return n.accessibility_cost;
   };
 
@@ -108,7 +112,38 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
     if (vals.length === 0) return { min: 0, max: 10 };
     return { min: Math.min(...vals), max: Math.max(...vals) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes, colorLayer]);
+  }, [nodes, effectiveLayer]);
+
+  const loadRange = useMemo(() => {
+    const vals = nodes.filter((n) => n.kind === "bay").map((n) => n.sink_load);
+    if (vals.length === 0) return { min: 0, max: 1 };
+    return { min: Math.min(...vals), max: Math.max(...vals) };
+  }, [nodes]);
+
+  const accessBucket = (cost: number): string => {
+    const span = Math.max(metricRange.max - metricRange.min, 1e-6);
+    const t = (cost - metricRange.min) / span;
+    if (t < 0.25) return "Prime";
+    if (t < 0.5) return "Near Dock";
+    if (t < 0.78) return "Standard";
+    return "Far";
+  };
+
+  const trafficBucket = (load: number): string => {
+    const span = Math.max(loadRange.max - loadRange.min, 1e-6);
+    const t = (load - loadRange.min) / span;
+    if (t >= 0.65) return "High";
+    if (t >= 0.3) return "Medium";
+    return "Low";
+  };
+
+  const edgeStatusLabel = (edge: EdgeState): { text: string; colorClass: string } => {
+    if (edge.blocked) return { text: "Blocked", colorClass: "text-red-300" };
+    const ratio = Math.abs(edge.flux) / Math.max(edge.capacity, 1);
+    if (ratio > 0.85) return { text: "Congested", colorClass: "text-amber-300" };
+    if (edge.conductivity > 1.25) return { text: "High Traffic", colorClass: "text-teal-300" };
+    return { text: "Clear", colorClass: "text-zinc-200" };
+  };
 
   const zoneBands = useMemo(() => {
     const bays = nodes.filter((n) => n.kind === "bay");
@@ -131,7 +166,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
     return [
       {
         key: "CHILLED",
-        label: "CHILLED ZONE (A01–A04 · Zs LOCKED)",
+        label: managerMode
+          ? "COLD STORAGE (A01–A04)"
+          : "CHILLED ZONE (A01–A04 · Zs LOCKED)",
         start: ch.start,
         width: Math.max(5, ch.end - ch.start),
         fill: "none",
@@ -140,7 +177,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
       },
       {
         key: "AMBIENT",
-        label: "AMBIENT STANDARD ZONE (A05–A16)",
+        label: managerMode
+          ? "AMBIENT RACKS (A05–A16)"
+          : "AMBIENT STANDARD ZONE (A05–A16)",
         start: am.start,
         width: Math.max(5, am.end - am.start),
         fill: "none",
@@ -149,7 +188,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
       },
       {
         key: "HEAVY",
-        label: "AMBIENT HEAVY ZONE (A17–A20)",
+        label: managerMode
+          ? "HEAVY RACKS (A17–A20)"
+          : "AMBIENT HEAVY ZONE (A17–A20)",
         start: hv.start,
         width: Math.max(5, hv.end - hv.start),
         fill: "none",
@@ -157,7 +198,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
         textColor: "#D6B48A",
       },
     ];
-  }, [nodes]);
+  }, [nodes, managerMode]);
 
   const highlightFromBay = selectedMove
     ? slotIdToBayNode(selectedMove.from_slot_id)
@@ -201,13 +242,13 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
   };
 
   const layerLabel =
-    colorLayer === "cost"
+    effectiveLayer === "cost"
       ? "Accessibility C_l(t+1)"
-      : colorLayer === "pressure"
+      : effectiveLayer === "pressure"
       ? "Kirchhoff Pressure p_i"
       : "Family Sink Load w_l(t)";
 
-  const layerUnit = colorLayer === "load" ? " picks" : "";
+  const layerUnit = effectiveLayer === "load" ? " picks" : "";
 
   return (
     <div className="bg-white rounded-lg border border-zinc-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
@@ -215,41 +256,47 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
       <div className="px-4 py-3 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3 bg-white">
         <div>
           <h3 className="text-sm font-semibold text-zinc-900">
-            Warehouse Floor Map (~8,000 m²)
+            {managerMode
+              ? "Warehouse Floor Map"
+              : "Warehouse Floor Map (~8,000 m²)"}
           </h3>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Click bays to inspect · click A01–A20 headers to block aisles
+            {managerMode
+              ? "Click any aisle (A01–A20) to mark blocked · click a move row to trace"
+              : "Click bays to inspect · click A01–A20 headers to block aisles"}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Layer Segmented Control */}
-          <div
-            role="group"
-            aria-label="Node color layer"
-            className="inline-flex items-center rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium"
-          >
-            {(
-              [
-                { id: "cost", label: "Cost" },
-                { id: "pressure", label: "Pressure" },
-                { id: "load", label: "Load" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setColorLayer(opt.id)}
-                className={`px-2.5 py-1 rounded-[5px] transition-colors ${
-                  colorLayer === opt.id
-                    ? "bg-zinc-900 text-white shadow-sm"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          {/* Layer Segmented Control (hidden in Manager View) */}
+          {!managerMode && (
+            <div
+              role="group"
+              aria-label="Node color layer"
+              className="inline-flex items-center rounded-md bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-medium"
+            >
+              {(
+                [
+                  { id: "cost", label: "Cost" },
+                  { id: "pressure", label: "Pressure" },
+                  { id: "load", label: "Load" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setColorLayer(opt.id)}
+                  className={`px-2.5 py-1 rounded-[5px] transition-colors ${
+                    colorLayer === opt.id
+                      ? "bg-zinc-900 text-white shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <button
             type="button"
@@ -282,7 +329,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
         <div className="px-4 py-2 bg-red-50/70 border-b border-red-200/80 flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1 font-semibold text-red-800">
             <AlertOctagon className="w-3.5 h-3.5" />
-            Simulated Blocked Aisles:
+            {managerMode
+              ? "Blocked Aisles (click to reopen):"
+              : "Simulated Blocked Aisles:"}
           </span>
           {blockedAisles.map((aNum) => (
             <button
@@ -307,7 +356,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
         {loading && (
           <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-900/95 border border-zinc-700 text-[11px] font-medium text-zinc-200">
             <RefreshCw className="w-3 h-3 animate-spin text-teal-400" />
-            Solving Kirchhoff Field…
+            {managerMode ? "Updating Floor Plan…" : "Solving Kirchhoff Field…"}
           </div>
         )}
 
@@ -604,9 +653,9 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                   onMouseMove={(ev) => handleStageMouseMove(ev, { node: n })}
                 >
                   <rect
-                    x={sx(n.x_m) - 34}
+                    x={sx(n.x_m) - (managerMode ? 44 : 34)}
                     y={sy(n.y_m) - 10}
-                    width={68}
+                    width={managerMode ? 88 : 68}
                     height={20}
                     rx={4}
                     fill="#181C24"
@@ -620,7 +669,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                     fill="#F4F4F5"
                     className="text-[9px] font-mono font-bold"
                   >
-                    DOCK (p=0)
+                    {managerMode ? "LOADING DOCK" : "DOCK (p=0)"}
                   </text>
                 </g>
               );
@@ -662,65 +711,115 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
             className="pointer-events-none absolute z-30 w-56 rounded-md bg-zinc-950/95 border border-zinc-700 px-3 py-2 text-[11px] text-zinc-200 shadow-lg tabular-nums"
           >
             {hoverInfo.node ? (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-bold text-white">
-                    {hoverInfo.node.node_id}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-teal-300 text-[9px] font-semibold">
-                    {hoverInfo.node.zone_type}
-                  </span>
-                </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Accessibility C_l:</span>
-                  <span className="font-mono text-white font-semibold">
-                    {hoverInfo.node.accessibility_cost.toFixed(3)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Pressure p_i:</span>
-                  <span className="font-mono text-white">
-                    {hoverInfo.node.pressure.toFixed(3)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Family Sink w_l:</span>
-                  <span className="font-mono text-white">
-                    {hoverInfo.node.sink_load.toFixed(2)}
-                  </span>
-                </div>
-              </div>
-            ) : hoverInfo.edge ? (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-semibold text-white">
-                    {hoverInfo.edge.source} ↔ {hoverInfo.edge.target}
-                  </span>
-                  {hoverInfo.edge.blocked && (
-                    <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-bold">
-                      BLOCKED
+              managerMode ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-white">
+                      {hoverInfo.node.node_id}
                     </span>
+                    <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-teal-300 text-[9px] font-semibold">
+                      {formatZoneName(hoverInfo.node.zone_type)}
+                    </span>
+                  </div>
+                  {hoverInfo.node.kind === "bay" && (
+                    <>
+                      <div className="flex justify-between text-zinc-400">
+                        <span>Pick Access:</span>
+                        <span className="font-semibold text-white">
+                          {accessBucket(hoverInfo.node.accessibility_cost)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-zinc-400">
+                        <span>Pick Traffic:</span>
+                        <span className="font-semibold text-white">
+                          {trafficBucket(hoverInfo.node.sink_load)}
+                        </span>
+                      </div>
+                    </>
                   )}
                 </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Conductivity D_ij:</span>
-                  <span className="font-mono text-teal-300 font-semibold">
-                    {hoverInfo.edge.conductivity.toFixed(3)}
-                  </span>
+              ) : (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-white">
+                      {hoverInfo.node.node_id}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-teal-300 text-[9px] font-semibold">
+                      {hoverInfo.node.zone_type}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Accessibility C_l:</span>
+                    <span className="font-mono text-white font-semibold">
+                      {hoverInfo.node.accessibility_cost.toFixed(3)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Pressure p_i:</span>
+                    <span className="font-mono text-white">
+                      {hoverInfo.node.pressure.toFixed(3)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Family Sink w_l:</span>
+                    <span className="font-mono text-white">
+                      {hoverInfo.node.sink_load.toFixed(2)}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Flux |Q_ij| / Cap:</span>
-                  <span className="font-mono text-white">
-                    {Math.abs(hoverInfo.edge.flux).toFixed(1)} / {hoverInfo.edge.capacity.toFixed(0)}
-                  </span>
+              )
+            ) : hoverInfo.edge ? (
+              managerMode ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white">
+                      Aisle Segment
+                    </span>
+                    {(() => {
+                      const st = edgeStatusLabel(hoverInfo.edge);
+                      return (
+                        <span className={`text-[10px] font-bold ${st.colorClass}`}>
+                          {st.text}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <div className="text-[10.5px] text-zinc-400 font-mono">
+                    {hoverInfo.edge.source} ↔ {hoverInfo.edge.target}
+                  </div>
                 </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Resistance R_ij:</span>
-                  <span className="font-mono text-white">
-                    {hoverInfo.edge.resistance.toFixed(3)}
-                  </span>
+              ) : (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-white">
+                      {hoverInfo.edge.source} ↔ {hoverInfo.edge.target}
+                    </span>
+                    {hoverInfo.edge.blocked && (
+                      <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-bold">
+                        BLOCKED
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Conductivity D_ij:</span>
+                    <span className="font-mono text-teal-300 font-semibold">
+                      {hoverInfo.edge.conductivity.toFixed(3)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Flux |Q_ij| / Cap:</span>
+                    <span className="font-mono text-white">
+                      {Math.abs(hoverInfo.edge.flux).toFixed(1)} / {hoverInfo.edge.capacity.toFixed(0)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Resistance R_ij:</span>
+                    <span className="font-mono text-white">
+                      {hoverInfo.edge.resistance.toFixed(3)}
+                    </span>
+                  </div>
                 </div>
-              </div>
+              )
             ) : null}
           </div>
         )}
@@ -731,11 +830,12 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
         <div className="flex items-center gap-2.5 tabular-nums">
           <span className="inline-flex items-center gap-1 font-medium text-zinc-200">
             <Layers className="w-3.5 h-3.5 text-teal-400" />
-            {layerLabel}:
+            {managerMode ? "Pick Access:" : `${layerLabel}:`}
           </span>
-          <span className="font-mono text-teal-300">
-            {metricRange.min.toFixed(2)}
-            {layerUnit}
+          <span className={managerMode ? "text-teal-300 font-medium" : "font-mono text-teal-300"}>
+            {managerMode
+              ? "Near Dock"
+              : `${metricRange.min.toFixed(2)}${layerUnit}`}
           </span>
           <div
             className="w-28 h-2 rounded-full border border-white/15"
@@ -744,20 +844,27 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
                 "linear-gradient(90deg, #99F6E4 0%, #14B8A6 35%, #64748B 70%, #B86B52 100%)",
             }}
           />
-          <span className="font-mono text-zinc-300">
-            {metricRange.max.toFixed(2)}
-            {layerUnit}
+          <span className={managerMode ? "text-zinc-300 font-medium" : "font-mono text-zinc-300"}>
+            {managerMode
+              ? "Far"
+              : `${metricRange.max.toFixed(2)}${layerUnit}`}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-400">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-4 h-1 rounded-full bg-teal-400 inline-block" />
-            High D<sub>ij</sub> (&gt;1.25)
+            {managerMode ? (
+              "Busy Path"
+            ) : (
+              <>
+                High D<sub>ij</sub> (&gt;1.25)
+              </>
+            )}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-4 h-1 rounded-full bg-amber-600 inline-block" />
-            Load &gt;85% Cap
+            {managerMode ? "High Traffic" : "Load >85% Cap"}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-4 h-0.5 border-b-2 border-dashed border-red-500 inline-block" />
@@ -767,9 +874,11 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
             <span className="w-4 h-0.5 border-b-2 border-dashed border-white inline-block" />
             Selected Move
           </span>
-          <span className="font-mono text-[10px] text-zinc-500">
-            {nodes.length}n · {edges.length}e
-          </span>
+          {!managerMode && (
+            <span className="font-mono text-[10px] text-zinc-500">
+              {nodes.length}n · {edges.length}e
+            </span>
+          )}
         </div>
       </div>
 
@@ -782,32 +891,38 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
               {selectedNode.node_id}
             </span>
             <span className="px-2 py-0.5 rounded bg-zinc-200 text-zinc-800 font-semibold text-[11px]">
-              {selectedNode.zone_type}
+              {managerMode
+                ? formatZoneName(selectedNode.zone_type)
+                : selectedNode.zone_type}
             </span>
             <span className="text-zinc-600">
-              Coord:{" "}
+              {managerMode ? "Position:" : "Coord:"}{" "}
               <strong className="font-mono text-zinc-900">
                 ({selectedNode.x_m}m, {selectedNode.y_m}m)
               </strong>
             </span>
-            <span className="text-zinc-600">
-              C<sub>l</sub>(t+1):{" "}
-              <strong className="font-mono text-zinc-900">
-                {selectedNode.accessibility_cost.toFixed(3)}
-              </strong>
-            </span>
-            <span className="text-zinc-600">
-              Pressure p<sub>i</sub>:{" "}
-              <strong className="font-mono text-zinc-900">
-                {selectedNode.pressure.toFixed(3)}
-              </strong>
-            </span>
-            <span className="text-zinc-600">
-              Sink w<sub>l</sub>(t):{" "}
-              <strong className="font-mono text-zinc-900">
-                {selectedNode.sink_load.toFixed(2)}
-              </strong>
-            </span>
+            {!managerMode && (
+              <>
+                <span className="text-zinc-600">
+                  C<sub>l</sub>(t+1):{" "}
+                  <strong className="font-mono text-zinc-900">
+                    {selectedNode.accessibility_cost.toFixed(3)}
+                  </strong>
+                </span>
+                <span className="text-zinc-600">
+                  Pressure p<sub>i</sub>:{" "}
+                  <strong className="font-mono text-zinc-900">
+                    {selectedNode.pressure.toFixed(3)}
+                  </strong>
+                </span>
+                <span className="text-zinc-600">
+                  Sink w<sub>l</sub>(t):{" "}
+                  <strong className="font-mono text-zinc-900">
+                    {selectedNode.sink_load.toFixed(2)}
+                  </strong>
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
