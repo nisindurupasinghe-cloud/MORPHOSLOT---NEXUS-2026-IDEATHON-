@@ -202,7 +202,7 @@ export const DisclosuresTab: React.FC<DisclosuresTabProps> = ({
               </li>
               <li>
                 <strong>Frontend UI &amp; External Resources:</strong> React 19, TypeScript, Vite, Tailwind CSS,
-                Recharts, Lucide Icons, custom 2D &amp; 2.5D Isometric SVG floor simulator, and Google Fonts (
+                Recharts, Lucide Icons, custom 2D &amp; 2.5D Isometric HTML5 Canvas floor simulator (plus interactive SVG Live Sidecar map), and Google Fonts (
                 <code className="font-mono">Inter</code> &amp; <code className="font-mono">JetBrains Mono</code>{" "}
                 from <code className="font-mono">fonts.googleapis.com</code>).
               </li>

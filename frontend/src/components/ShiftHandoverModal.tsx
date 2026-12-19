@@ -13,7 +13,11 @@ import {
   ShiftBriefResponse,
   ToastMessage,
 } from "../types";
-import { formatBoostLabel, getMoveReason } from "../utils/managerLabels";
+import {
+  formatBoostLabel,
+  getMoveReason,
+  humanizeCopilotText,
+} from "../utils/managerLabels";
 
 interface ShiftHandoverModalProps {
   isOpen: boolean;
@@ -94,7 +98,14 @@ export const ShiftHandoverModal: React.FC<ShiftHandoverModalProps> = ({
     };
   }, [approvedMoves, blockedLabel, params.blocked_aisles.length, simData, walkSummary]);
 
-  const activeBrief = shiftBrief ?? deterministicBrief;
+  const activeBrief = useMemo(() => {
+    if (!shiftBrief) return deterministicBrief;
+    return {
+      headline: humanizeCopilotText(shiftBrief.headline),
+      bullets: shiftBrief.bullets.map((b) => humanizeCopilotText(b)),
+      watchout: humanizeCopilotText(shiftBrief.watchout),
+    };
+  }, [shiftBrief, deterministicBrief]);
 
   const facilityLabel =
     simData.data_source === "USER_UPLOADED_CSV"
@@ -320,11 +331,11 @@ export const ShiftHandoverModal: React.FC<ShiftHandoverModalProps> = ({
                   <tbody className="divide-y divide-zinc-200">
                     {approvedMoves.map((m) => {
                       const isChilled = m.sku_temp_zone === "CHILLED";
-                      const isBulk =
+                      const isHeavy =
                         !isChilled && (m.sku_weight_kg ?? 0) > 22;
                       const zoneText = isChilled
                         ? "Cold"
-                        : isBulk
+                        : isHeavy
                         ? "Heavy"
                         : "Std";
                       const wtText =

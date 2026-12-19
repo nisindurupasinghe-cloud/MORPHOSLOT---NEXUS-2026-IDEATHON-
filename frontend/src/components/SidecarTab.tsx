@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  BenchmarkResponse,
   LiveSimParams,
   LiveSimResponse,
   QuarantineTriageResponse,
@@ -42,6 +43,7 @@ import { WarehouseMap } from "./WarehouseMap";
 
 interface SidecarTabProps {
   simData: LiveSimResponse | null;
+  benchmark?: BenchmarkResponse | null;
   params: LiveSimParams;
   defaultParams: LiveSimParams;
   loading: boolean;
@@ -83,6 +85,7 @@ function formatWalkDeltaPct(reductionPct: number): string {
 
 export const SidecarTab: React.FC<SidecarTabProps> = ({
   simData,
+  benchmark = null,
   params,
   defaultParams,
   loading,
@@ -129,7 +132,6 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   const [dismissedWarningsKey, setDismissedWarningsKey] = useState<string>("");
 
   const [promoFamily, setPromoFamily] = useState<string>("F06");
-  const [promoMult, setPromoMult] = useState<number>(1.0);
   const [lastSubmittedJson, setLastSubmittedJson] = useState<string>(() =>
     JSON.stringify(defaultParams)
   );
@@ -162,15 +164,16 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     setShiftBrief(null);
   }, [simData?.session_id]);
 
-  useEffect(() => {
-    const entries = Object.entries(params.promo_family_multipliers ?? {});
-    if (entries.length > 0) {
-      setPromoFamily(entries[0][0]);
-      setPromoMult(entries[0][1]);
-    } else {
-      setPromoMult(1.0);
-    }
-  }, [params.promo_family_multipliers]);
+  const activePromoEntries = useMemo(
+    () =>
+      Object.entries(params.promo_family_multipliers ?? {})
+        .filter(([, mult]) => mult > 1.0)
+        .sort(([a], [b]) => a.localeCompare(b)),
+    [params.promo_family_multipliers]
+  );
+  const activePromoCount = activePromoEntries.length;
+  const selectedPromoMult =
+    params.promo_family_multipliers?.[promoFamily] ?? 1.0;
 
   const serverRejectedSet = useMemo(() => {
     if (!simData) return new Set<number>();
@@ -205,7 +208,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     if (params.kappa !== defaultParams.kappa) count++;
     if (params.move_cost_lambda !== defaultParams.move_cost_lambda) count++;
     if (params.hysteresis_epsilon !== defaultParams.hysteresis_epsilon) count++;
-    if (Object.keys(params.promo_family_multipliers ?? {}).length > 0) count++;
+    if (Object.values(params.promo_family_multipliers ?? {}).some((v) => v > 1.0)) count++;
     return count;
   }, [params, defaultParams]);
 
@@ -311,33 +314,50 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
 
   const handlePromoFamilyChange = (nextFam: string) => {
     setPromoFamily(nextFam);
-    const next: LiveSimParams = {
-      ...params,
-      promo_family_multipliers: promoMult > 1.0 ? { [nextFam]: promoMult } : {},
-    };
-    onParamsChange(next);
   };
 
   const handlePromoMultChange = (mult: number) => {
     const clamped = Math.max(1.0, Math.min(5.0, Number.isFinite(mult) ? mult : 1.0));
-    setPromoMult(clamped);
-    const next: LiveSimParams = {
-      ...params,
-      promo_family_multipliers: clamped > 1.0 ? { [promoFamily]: clamped } : {},
-    };
-    onParamsChange(next);
+    const rounded = Math.round(clamped * 100) / 100;
+    const nextPromos = { ...(params.promo_family_multipliers ?? {}) };
+    if (rounded > 1.0) {
+      nextPromos[promoFamily] = rounded;
+    } else {
+      delete nextPromos[promoFamily];
+    }
+    onParamsChange({ ...params, promo_family_multipliers: nextPromos });
   };
 
-  const triggerQuickPromo = (familyId: string, customMult = 2.0) => {
-    const isAlreadyBoosted =
-      (params.promo_family_multipliers?.[familyId] ?? 1.0) > 1.0 &&
-      Math.abs((params.promo_family_multipliers?.[familyId] ?? 1.0) - customMult) < 0.05;
-    const nextMult = isAlreadyBoosted ? 1.0 : customMult;
+  const handleRemovePromo = (familyId: string) => {
+    const nextPromos = { ...(params.promo_family_multipliers ?? {}) };
+    delete nextPromos[familyId];
+    onParamsChange({ ...params, promo_family_multipliers: nextPromos });
+  };
+
+  const handleClearPromos = () => {
+    onParamsChange({ ...params, promo_family_multipliers: {} });
+  };
+
+  const triggerQuickPromo = (familyId: string, customMult?: number) => {
+    const currentMult = params.promo_family_multipliers?.[familyId] ?? 1.0;
+    const nextMult =
+      customMult === undefined
+        ? currentMult > 1.0
+          ? 1.0
+          : 2.0
+        : currentMult > 1.0 && Math.abs(currentMult - customMult) < 0.05
+        ? 1.0
+        : customMult;
+    const nextPromos = { ...(params.promo_family_multipliers ?? {}) };
+    if (nextMult > 1.0) {
+      nextPromos[familyId] = nextMult;
+    } else {
+      delete nextPromos[familyId];
+    }
     setPromoFamily(familyId);
-    setPromoMult(nextMult);
     const next: LiveSimParams = {
       ...params,
-      promo_family_multipliers: nextMult > 1.0 ? { [familyId]: nextMult } : {},
+      promo_family_multipliers: nextPromos,
     };
     onParamsChange(next);
     setLastSubmittedJson(JSON.stringify(next));
@@ -349,6 +369,17 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
   };
 
   const handleApplyCopilotParams = async (nextParams: LiveSimParams) => {
+    const nextActiveEntries = Object.entries(
+      nextParams.promo_family_multipliers ?? {}
+    )
+      .filter(([, mult]) => mult > 1.0)
+      .sort(([a], [b]) => a.localeCompare(b));
+    if (
+      nextActiveEntries.length > 0 &&
+      (nextParams.promo_family_multipliers?.[promoFamily] ?? 1.0) <= 1.0
+    ) {
+      setPromoFamily(nextActiveEntries[0][0]);
+    }
     setSelectedMove(null);
     onParamsChange(nextParams);
     setLastSubmittedJson(JSON.stringify(nextParams));
@@ -529,7 +560,6 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
     simData?.moves.filter((m) => m.action_type === "PAIRWISE_SWAP").length ?? 0;
   const singleCount =
     simData?.moves.filter((m) => m.action_type === "SINGLE_MOVE").length ?? 0;
-  const activePromoCount = Object.keys(params.promo_family_multipliers ?? {}).length;
 
   const cadenceLabel =
     params.move_cadence === "weekly"
@@ -767,9 +797,14 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
               if (isManager) {
                 return `Blocked aisles active (${blockedLabel}): pick routes and relocations automatically route around blocked aisles. Because the layout has not yet adapted on the blocked night itself, distance improvements appear over the following nights.`;
               }
-              const isA10Only =
-                params.blocked_aisles.length === 1 &&
-                params.blocked_aisles[0] === 10;
+              const sortedBlocked = [...params.blocked_aisles].sort((a, b) => a - b);
+              const matchedBlockedScenario = benchmark?.stress_suite?.scenarios.find((s) => {
+                const b = [...s.input_summary.blocked_aisles].sort((x, y) => x - y);
+                return (
+                  b.length === sortedBlocked.length &&
+                  b.every((aisle, idx) => aisle === sortedBlocked[idx])
+                );
+              });
               const liveDeltaSuffix =
                 !loading && simData && !hasPendingParamChanges
                   ? ` (${formatWalkDeltaPct(
@@ -778,8 +813,10 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       simData.kpis_after.distance_reduction_vs_coi_pct
                     )} vs COI)`
                   : "";
-              const benchNote = isA10Only
-                ? " (−2.32% vs ABC in Seed 42 A10 benchmark; see Benchmarks)"
+              const benchNote = matchedBlockedScenario
+                ? ` (${formatWalkDeltaPct(
+                    matchedBlockedScenario.delta_vs_static_pct
+                  )} vs ABC in Seed 42 ${blockedLabel} benchmark; see Benchmarks)`
                 : " (see Benchmarks)";
               return `Blocked aisles active (${blockedLabel}): pick routes and relocations route around blocked aisles. On the blocked night itself, the layout has not yet adapted to the sudden obstruction${liveDeltaSuffix}; recovery gains appear over the following nights${benchNote}.`;
             })()}
@@ -803,7 +840,6 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     }
                     onParamsChange(defaultParams);
                     setPromoFamily("F06");
-                    setPromoMult(1.0);
                     setSelectedMove(null);
                     setLastSubmittedJson(JSON.stringify(defaultParams));
                     if (simData?.data_source === "USER_UPLOADED_CSV" && uploadedFiles) {
@@ -937,7 +973,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
 
                 <div className="flex flex-col gap-1 col-span-2 sm:col-span-3">
                   <span className="text-zinc-600 font-medium tabular-nums">
-                    Promo Family Forecast Boost ({promoFamily} · β={promoMult.toFixed(1)}×)
+                    Promo Family Forecast Boost ({promoFamily} · β={selectedPromoMult.toFixed(1)}×
+                    {activePromoCount > 0 ? ` · ${activePromoCount} active` : ""})
                   </span>
                   <div className="flex gap-2">
                     <select
@@ -946,12 +983,16 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       onChange={(e) => handlePromoFamilyChange(e.target.value)}
                       className="border border-zinc-300 rounded-md px-2 py-1 bg-white font-mono flex-1 min-w-0"
                     >
-                      {ALL_FAMILIES.map((f) => (
-                        <option key={f} value={f}>
-                          {f}
-                          {topFamilySet.has(f) ? " (Top)" : ""}
-                        </option>
-                      ))}
+                      {ALL_FAMILIES.map((f) => {
+                        const boost = params.promo_family_multipliers?.[f] ?? 1.0;
+                        return (
+                          <option key={f} value={f}>
+                            {f}
+                            {topFamilySet.has(f) ? " (Top)" : ""}
+                            {boost > 1.0 ? ` · β=${boost}×` : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                     <input
                       type="number"
@@ -959,13 +1000,52 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       min={1}
                       max={5}
                       step={0.5}
-                      value={promoMult}
+                      value={selectedPromoMult}
                       onChange={(e) =>
                         handlePromoMultChange(Number(e.target.value))
                       }
                       className="border border-zinc-300 rounded-md px-2 py-1 bg-white w-20 font-mono tabular-nums"
                     />
                   </div>
+                  {activePromoEntries.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {activePromoEntries.map(([fid, mult]) => (
+                        <span
+                          key={fid}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono text-[10.5px] ${
+                            fid === promoFamily
+                              ? "bg-amber-100 border-amber-400 text-amber-950 font-semibold"
+                              : "bg-amber-50 border-amber-200 text-amber-900"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setPromoFamily(fid)}
+                            className="hover:underline"
+                          >
+                            {fid} · β={mult}×
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove promo boost for ${fid}`}
+                            onClick={() => handleRemovePromo(fid)}
+                            className="text-amber-700 hover:text-amber-950"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                      {activePromoEntries.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={handleClearPromos}
+                          className="text-[10.5px] font-medium text-zinc-500 hover:text-zinc-900 underline ml-1"
+                        >
+                          Clear all
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1225,8 +1305,8 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
         onNotify={onNotify}
       />
 
-      {/* Manager View Early-Surge Alert Banner */}
-      {isManager && surgeData && (
+      {/* Early-Surge Alert Banner (Manager + Engineer views) */}
+      {surgeData && (
         <div
           className={`rounded-lg border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)] ${
             surgeData.alerts.length > 0
@@ -1242,18 +1322,36 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
             />
             {surgeData.alerts.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold">Early Surge Alert:</span>
+                <span className="font-semibold">
+                  {isManager
+                    ? "Early Surge Alert:"
+                    : "Early Surge Alerts (z-score / EWMA):"}
+                </span>
                 {surgeData.alerts.map((al) => (
                   <span
                     key={al.family_id}
                     className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white border border-amber-200 text-[11px]"
                   >
-                    <span className="font-semibold text-zinc-900">
-                      {al.family_label}
-                    </span>
-                    <span className="text-amber-800 font-semibold">
-                      (+{al.pct_change.toFixed(0)}%)
-                    </span>
+                    {isManager ? (
+                      <>
+                        <span className="font-semibold text-zinc-900">
+                          {al.family_label}
+                        </span>
+                        <span className="text-amber-800 font-semibold">
+                          (+{al.pct_change.toFixed(0)}%)
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-semibold text-zinc-900">
+                          <span className="font-mono">{al.family_id}</span> ·{" "}
+                          {al.family_label}
+                        </span>
+                        <span className="text-amber-800 font-mono font-semibold">
+                          (z={al.z_score.toFixed(2)} · +{al.pct_change.toFixed(0)}%)
+                        </span>
+                      </>
+                    )}
                     <button
                       type="button"
                       disabled={loading}
@@ -1264,14 +1362,18 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                     >
                       {al.already_boosted
                         ? "Boosted"
-                        : `Boost +${Math.round((al.suggested_beta - 1) * 100)}%`}
+                        : isManager
+                        ? `Boost +${Math.round((al.suggested_beta - 1) * 100)}%`
+                        : `Pre-Warm β=${al.suggested_beta.toFixed(1)}×`}
                     </button>
                   </span>
                 ))}
               </div>
             ) : (
               <span className="font-medium">
-                No unusual demand surges detected tonight.
+                {isManager
+                  ? "No unusual demand surges detected tonight."
+                  : surgeData.note}
               </span>
             )}
           </div>
@@ -1910,17 +2012,19 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                             >
                               {(() => {
                                 const isChilled = m.sku_temp_zone === "CHILLED";
-                                const isBulk =
+                                const isHeavy =
                                   !isChilled && (m.sku_weight_kg ?? 0) > 22;
                                 const badgeClass = isChilled
                                   ? "bg-sky-50 text-sky-800 border-sky-200"
-                                  : isBulk
+                                  : isHeavy
                                   ? "bg-amber-50 text-amber-800 border-amber-200"
                                   : "bg-zinc-100 text-zinc-700 border-zinc-200";
                                 const badgeLabel = isChilled
-                                  ? "Chilled"
-                                  : isBulk
-                                  ? "Bulk"
+                                  ? isManager
+                                    ? "Cold"
+                                    : "Chilled"
+                                  : isHeavy
+                                  ? "Heavy"
                                   : "Std";
                                 return (
                                   <span className="inline-flex items-center gap-1.5">
@@ -2224,7 +2328,7 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-800">
                         <Flame className="w-3.5 h-3.5 text-amber-700" />
                         Active:{" "}
-                        {Object.entries(params.promo_family_multipliers)
+                        {activePromoEntries
                           .map(([k, v]) =>
                             isManager ? formatBoostLabel(k, v) : `${k} (${v}×)`
                           )
@@ -2351,7 +2455,9 @@ export const SidecarTab: React.FC<SidecarTabProps> = ({
                                       : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400"
                                   }`}
                                 >
-                                  {isBoosted ? "2× Rush On" : "2× Rush"}
+                                  {isBoosted
+                                    ? `${params.promo_family_multipliers[fam.family_id]}× Rush On`
+                                    : "2× Rush"}
                                 </button>
                               </div>
                               <div className="w-full h-1.5 bg-zinc-200 rounded-full overflow-hidden mb-1">

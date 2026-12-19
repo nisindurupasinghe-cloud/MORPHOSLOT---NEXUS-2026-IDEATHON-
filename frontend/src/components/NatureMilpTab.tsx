@@ -17,12 +17,24 @@ interface NatureMilpTabProps {
   onNotify: (tone: ToastMessage["tone"], text: string) => void;
 }
 
+function formatCachedDateLabel(isoUtc: string | null): string | null {
+  if (!isoUtc) return null;
+  const parsed = new Date(isoUtc);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 export const NatureMilpTab: React.FC<NatureMilpTabProps> = ({
   cachedMilp,
   loading = false,
   cachedGeneratedAt = null,
   onNotify,
 }) => {
+  const cachedDateLabel = formatCachedDateLabel(cachedGeneratedAt);
   const [liveMilp, setLiveMilp] = useState<MilpVerification | null>(null);
   const [running, setRunning] = useState(false);
   const [milpError, setMilpError] = useState<string | null>(null);
@@ -119,6 +131,46 @@ export const NatureMilpTab: React.FC<NatureMilpTabProps> = ({
               </p>
             </div>
           ))}
+        </div>
+
+        <div className="mt-4 pt-3.5 border-t border-zinc-200">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2.5">
+            Bounded Round 3 Auxiliary Layers (Core Solver Untouched)
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            {[
+              {
+                badge: "EDGE · AI",
+                title: "Operator Edge · Supervisor Copilot",
+                sub: "Natural-language shift orders → Pydantic-validated diffs (Propose → Confirm → Run), Gemini API + 5s timeout + offline fallback.",
+              },
+              {
+                badge: "ZERO LLM",
+                title: "Signal Layer · Early-Surge Detector",
+                sub: "Pure NumPy/pandas rolling z-score + EWMA over W_c(t) → 1-click Pre-Warm β_s (Zero LLM).",
+              },
+              {
+                badge: "ZERO LLM",
+                title: "Data Hygiene · Quarantine Cross-Reference",
+                sub: "Deterministic slot_master.csv foreign-key joins + edit-distance candidates; ambiguous rows held (Zero LLM on IDs).",
+              },
+            ].map((layer) => (
+              <div
+                key={layer.title}
+                className="rounded-md border border-zinc-200 bg-teal-50/40 p-3"
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-700 text-white">
+                    {layer.badge}
+                  </span>
+                </div>
+                <div className="font-semibold text-zinc-900">{layer.title}</div>
+                <p className="text-[11px] text-zinc-600 mt-0.5 leading-relaxed">
+                  {layer.sub}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -363,7 +415,9 @@ export const NatureMilpTab: React.FC<NatureMilpTabProps> = ({
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200 font-semibold text-[11px]">
-                    Cached sub-instance (Dec 6)
+                    {cachedDateLabel
+                      ? `Cached sub-instance (${cachedDateLabel})`
+                      : "Cached sub-instance"}
                   </span>
                 )}
                 <span className="text-[11px] text-zinc-500">

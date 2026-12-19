@@ -104,6 +104,13 @@ function computeNiceAxis(
   return { domain: [lo, hi], ticks };
 }
 
+function formatSigned(val: number, decimals = 1): string {
+  const threshold = 0.5 * Math.pow(10, -decimals);
+  const normalized = Math.abs(val) < threshold ? 0 : val;
+  if (normalized > 0) return `+${normalized.toFixed(decimals)}`;
+  return normalized.toFixed(decimals);
+}
+
 const TrajectoryChartPanel: React.FC<TrajectoryChartPanelProps> = React.memo(
   ({
     trajectorySeries,
@@ -614,6 +621,15 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
     };
   }, [timeline, currentFrame, pickerSpeedMps]);
 
+  const scaleOrders =
+    timeline && timeline.metadata.num_skus === params.num_skus
+      ? timeline.metadata.orders_per_night
+      : params.orders_per_night;
+  const matchingFrame =
+    currentFrame && timeline && timeline.metadata.num_skus === params.num_skus
+      ? currentFrame
+      : null;
+
   return (
     <div className="space-y-4 tabular-nums">
       {/* Unified Top Control Bar */}
@@ -774,10 +790,28 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-2 py-0.5 rounded bg-zinc-100 border border-zinc-200 font-mono font-semibold text-zinc-800">
               Interactive Scale: {params.num_skus.toLocaleString()} SKUs ·{" "}
-              {timeline?.metadata.orders_per_night ?? params.orders_per_night} ord/n
+              {scaleOrders} ord/n
             </span>
             <span>
-              Lighter interactive replay vs. 4,000 SKUs · 320 ord/n in Live Sidecar &amp; Benchmarks — more open-slot slack yields shorter walks (~172 m), higher perishable prime share (~74%), and higher aisle Gini (~0.49).
+              {params.num_skus >= 4000 ? (
+                <>
+                  Full 4,000-SKU facility density (single-seed interactive replay at{" "}
+                  {scaleOrders} ord/n vs. 320 ord/n in Live Sidecar &amp; 30-seed medians
+                  in Benchmarks)
+                  {matchingFrame
+                    ? ` — Night ${matchingFrame.night_day}: ${matchingFrame.metrics.morphoslot_distance_m.toFixed(0)} m walk, ${matchingFrame.metrics.perishable_golden_morphoslot_pct.toFixed(0)}% perishable prime, ${matchingFrame.metrics.aisle_gini_morphoslot.toFixed(2)} Gini.`
+                    : "."}
+                </>
+              ) : (
+                <>
+                  Lighter interactive replay vs. 4,000 SKUs · 320 ord/n in Live Sidecar
+                  &amp; Benchmarks — more open-slot slack yields shorter walks, higher
+                  perishable prime share, and higher aisle Gini
+                  {matchingFrame
+                    ? ` (Night ${matchingFrame.night_day}: ${matchingFrame.metrics.morphoslot_distance_m.toFixed(0)} m, ${matchingFrame.metrics.perishable_golden_morphoslot_pct.toFixed(0)}%, ${matchingFrame.metrics.aisle_gini_morphoslot.toFixed(2)}).`
+                    : "."}
+                </>
+              )}
             </span>
           </div>
         </div>
@@ -1211,8 +1245,16 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   <span className="text-xl font-bold font-mono text-zinc-900">
                     {currentFrame.metrics.morphoslot_distance_m.toFixed(1)} m
                   </span>
-                  <span className="text-xs font-mono font-semibold text-teal-700">
-                    {operationalImpact.walkPctDiff.toFixed(1)}% vs Static
+                  <span
+                    className={`text-xs font-mono font-semibold ${
+                      operationalImpact.walkPctDiff < -0.05
+                        ? "text-teal-700"
+                        : operationalImpact.walkPctDiff > 0.05
+                        ? "text-red-700"
+                        : "text-zinc-500"
+                    }`}
+                  >
+                    {formatSigned(operationalImpact.walkPctDiff, 1)}% vs Static
                   </span>
                 </div>
                 <div className="text-[10.5px] text-zinc-400 mt-1">
@@ -1225,7 +1267,13 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   Est. Walking Saved Tonight
                 </div>
                 <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <span className="text-xl font-bold font-mono text-teal-800">
+                  <span
+                    className={`text-xl font-bold font-mono ${
+                      operationalImpact.savedKm > 0
+                        ? "text-teal-800"
+                        : "text-zinc-700"
+                    }`}
+                  >
                     {operationalImpact.savedKm.toFixed(2)} km
                   </span>
                   <span className="text-xs font-mono font-semibold text-zinc-700">
@@ -1245,8 +1293,16 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                   <span className="text-xl font-bold font-mono text-zinc-900">
                     {currentFrame.metrics.perishable_golden_morphoslot_pct.toFixed(1)}%
                   </span>
-                  <span className="text-xs font-mono font-semibold text-teal-700">
-                    +{operationalImpact.perishGainPts.toFixed(1)} pts
+                  <span
+                    className={`text-xs font-mono font-semibold ${
+                      operationalImpact.perishGainPts > 0.05
+                        ? "text-teal-700"
+                        : operationalImpact.perishGainPts < -0.05
+                        ? "text-red-700"
+                        : "text-zinc-500"
+                    }`}
+                  >
+                    {formatSigned(operationalImpact.perishGainPts, 1)} pts
                   </span>
                 </div>
                 <div className="text-[10.5px] text-zinc-400 mt-1">
@@ -1400,10 +1456,20 @@ export const FloorSimulatorTab: React.FC<FloorSimulatorTabProps> = ({
                     {activeOrder.morphoslot_route.distance_m.toFixed(1)} m
                   </strong>
                 </span>
-                <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 font-mono font-semibold text-teal-800">
-                  {activeOrder.distance_saved_m >= 0
+                <span
+                  className={`px-2 py-0.5 rounded border font-mono font-semibold ${
+                    activeOrder.distance_saved_m > 0.05
+                      ? "bg-teal-50 border-teal-200 text-teal-800"
+                      : activeOrder.distance_saved_m < -0.05
+                      ? "bg-red-50 border-red-200 text-red-800"
+                      : "bg-zinc-100 border-zinc-200 text-zinc-700"
+                  }`}
+                >
+                  {activeOrder.distance_saved_m > 0.05
                     ? `-${activeOrder.distance_saved_m.toFixed(1)} m (-${activeOrder.distance_saved_pct.toFixed(1)}%)`
-                    : `+${Math.abs(activeOrder.distance_saved_m).toFixed(1)} m`}
+                    : activeOrder.distance_saved_m < -0.05
+                    ? `+${Math.abs(activeOrder.distance_saved_m).toFixed(1)} m (+${Math.abs(activeOrder.distance_saved_pct).toFixed(1)}%)`
+                    : "0.0 m (0.0%)"}
                 </span>
               </div>
 

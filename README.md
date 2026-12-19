@@ -1,6 +1,6 @@
 # MORPHOSLOT — Physarum-Inspired Adaptive Slotting Sidecar
 
-**Team Fade · NEXUS 2026 Ideathon (Round 2 Prototype)**
+**Team Fade · NEXUS 2026 Ideathon (Grand Finale Prototype)**
 
 MORPHOSLOT is a nightly batch warehouse slotting optimization sidecar built for space-constrained (~8,000 m², ~4,000-SKU, 2–3 shift) legacy warehouses running on CSV exports (`order_lines.csv`, `sku_master.csv`, `slot_master.csv`).
 
@@ -14,7 +14,7 @@ MORPHOSLOT is a nightly batch warehouse slotting optimization sidecar built for 
 
 ## 5-Step Evaluator Click-Through Guide
 
-1. **Live Sidecar (`#sidecar`):** Inspect the ~8,000 m² floor map, toggle scenarios (`Normal`, `+30% Surge`, `Blocked A10`, `15% Bad Barcodes`) or click any aisle header (`A01–A20`), adjust **Move Budget `M`**, verify `Zone / Wt` (`Z_s`) badges in the **Relocation Checklist**, uncheck/override moves, and export `slotting_moves.csv`.
+1. **Live Sidecar (`#sidecar`):** Toggle **Manager View ↔ Engineer View** (Engineer View exposes the Kirchhoff Pressure & Sink Load layers), test the **Supervisor Copilot** (`Propose → Confirm → Run` with Gemini API + deterministic offline fallback), run **Early-Surge Alerts** (`1-click Pre-Warm`), use **Quarantine Cross-Reference Assist**, open **Facility Setup** and the printable **Shift Handover** sheet, adjust **Move Budget `M`**, verify `Zone / Wt` (`Z_s`) badges in the **Relocation Checklist**, uncheck/override moves, and export `slotting_moves.csv`.
 2. **Simulator (`#simulator`):** Scrub or play the 20-night seasonal flip in 2.5D/2D (`1,200` SKUs / `160` ord/n interactive scale) and switch to **Order Picker Race** for side-by-side S-shape route comparisons (`Static ABC` vs. `MORPHOSLOT` @ `1.2 m/s`).
 3. **Benchmarks (`#benchmarks`):** Review Seed 42 Normal & Stress cards, 30-seed paired walk distance & Gini Pareto charts, **Stress & Sensitivity** (`0%–30%` bad barcode degradation & Move-Budget `M` curve), and **Statistical Tables** (Wilcoxon + Bonferroni `k = 2`).
 4. **Method & MILP (`#nature`):** Inspect the coupled Kirchhoff–Euler equations and click **Run Live Exact MILP** to solve a fresh PuLP + HiGHS sub-instance and verify optimality gap and `0` constraint violations.
@@ -42,11 +42,13 @@ All 6 experimental arms (plus `C4` Spearman $\rho$ diagnostic) are evaluated acr
 
 ## Architecture
 
-- `backend/` — Python 3.12 (Docker) / 3.11+ engine (`FastAPI`, `NetworkX`, `SciPy`, `PuLP` + `HiGHS`, `pandas`)
+- `backend/` — Python 3.12 (Docker) / 3.11+ engine (`FastAPI`, `NetworkX`, `SciPy`, `PuLP` + `HiGHS`, `pandas`, `google-genai`)
   - Calibrated synthetic ~8,000 m² warehouse generator (`generate.py`)
   - Coupled *Physarum polycephalum* Kirchhoff flow-conductance solver (`physarum.py`)
   - Feasible-start deterministic slot allocator + `PuLP` MILP sub-instance verification (`allocator.py`)
   - Independent S-shape order-picking evaluator & 6-arm benchmark suite (`metrics.py`, `benchmark.py`)
+  - Bounded operator-edge AI Copilot with 3-key failover, rolling z-score/EWMA surge detector, and deterministic quarantine cross-reference (`ai_assist.py`)
+  - Verified by `27/27 pytest` passing automated tests
 - `frontend/` — React 19 + TypeScript + Vite + Tailwind + Recharts interactive warehouse dashboard
 
 ---

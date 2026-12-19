@@ -456,8 +456,12 @@ export const App: React.FC = () => {
     } else if (activeTab === "simulator" && !didInitTimelineRef.current) {
       didInitTimelineRef.current = true;
       void runTimelineSimulation(timelineParams);
-    } else if (
-      (activeTab === "stress" || activeTab === "nature" || activeTab === "disclosures") &&
+    }
+    if (
+      (activeTab === "stress" ||
+        activeTab === "nature" ||
+        activeTab === "disclosures" ||
+        (activeTab === "sidecar" && params.blocked_aisles.length > 0)) &&
       !didInitBenchRef.current
     ) {
       didInitBenchRef.current = true;
@@ -616,6 +620,7 @@ export const App: React.FC = () => {
             {activeTab === "sidecar" && (
               <SidecarTab
                 simData={simData}
+                benchmark={benchmark}
                 params={params}
                 defaultParams={DEFAULT_PARAMS}
                 loading={loading}

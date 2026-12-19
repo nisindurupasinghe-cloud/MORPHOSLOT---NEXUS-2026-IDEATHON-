@@ -41,11 +41,35 @@ export function formatBoostLabel(familyId: string, mult: number): string {
 }
 
 export function humanizeCopilotText(text: string): string {
-  let out = text.replace(/\bF(0[1-9]|1[0-9]|2[0-5])\b/g, (match) => {
+  let out = text.replace(
+    /\bpromo\[(F(?:0[1-9]|1[0-9]|2[0-5]))\]/gi,
+    (_, rawFid: string) => {
+      const fid = rawFid.toUpperCase();
+      return `Rush Boost (${FAMILY_LABELS[fid] ?? fid})`;
+    }
+  );
+  for (const [fid, label] of Object.entries(FAMILY_LABELS)) {
+    out = out.replace(
+      new RegExp(`\\b${fid}\\s*·\\s*`, "g"),
+      (match, offset: number, source: string) =>
+        source.slice(offset + match.length).startsWith(label) ? "" : match
+    );
+  }
+  out = out.replace(/\bF(0[1-9]|1[0-9]|2[0-5])\b/g, (match) => {
     return FAMILY_LABELS[match] ?? match;
   });
   out = out.replace(/β\s*=\s*/g, "Boost ");
   out = out.replace(/\bbeta\s*=\s*/gi, "Boost ");
+  out = out.replace(/\bmove_budget\b/g, "Relocation Cap");
+  out = out.replace(/\bdemand_multiplier\b/g, "Demand Surge");
+  out = out.replace(/\bmissing_id_rate\b/g, "Bad Barcode Rate");
+  out = out.replace(/\bhorizon_nights\b/g, "Planning Horizon");
+  out = out.replace(/\bmove_cost_lambda\b/g, "Move Cost");
+  out = out.replace(/\bhysteresis_epsilon\b/g, "Stability Buffer");
+  out = out.replace(/\bfamily_id\b/g, "product category");
+  out = out.replace(/\bCross-Reference Assist\b/g, "Exact Barcode Lookup");
+  out = out.replace(/\bPromo pre-warm\b/g, "Rush Boost");
+  out = out.replace(/\bCOI baseline\b/g, "standard baseline");
   return out;
 }
 

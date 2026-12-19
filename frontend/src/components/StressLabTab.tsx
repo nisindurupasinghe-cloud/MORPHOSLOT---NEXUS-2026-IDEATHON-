@@ -954,31 +954,6 @@ export const StressLabTab: React.FC<StressLabTabProps> = ({
                   </tbody>
                 </table>
               </div>
-
-              <div className="mt-3 rounded-md bg-zinc-50 border border-zinc-200 p-3 text-[11px] text-zinc-600 space-y-1.5 leading-relaxed">
-                <div className="font-semibold text-zinc-800">
-                  Statistical &amp; Parity Disclosures
-                </div>
-                <ul className="list-disc pl-4 space-y-1">
-                  <li>
-                    <strong>Bonferroni Correction (k = 2):</strong> Bonferroni adjustment is applied across the{" "}
-                    <code className="font-mono">k = 2</code> primary pre-committed kill-criterion tests (
-                    <code className="font-mono">D_vs_B_COI</code> and{" "}
-                    <code className="font-mono">D_vs_C1_FIXED_DIJ</code>); remaining arm comparisons are exploratory ablations.
-                  </li>
-                  <li>
-                    <strong>Integer Swap Parity (24 vs. 25 moves/night):</strong> Demand COI executes up to{" "}
-                    <code className="font-mono">24 moves/night</code> (12 pairwise swaps × 2 moves), whereas MORPHOSLOT reaches{" "}
-                    <code className="font-mono">25 moves/night</code> (12 swaps + 1 single move into an empty slot) due to integer swap parity under budget <code className="font-mono">M = 25</code>.
-                  </li>
-                  <li>
-                    <strong>KPI 2: Relocation Budget &amp; Thrashing (Low-Budget Limit):</strong> Under{" "}
-                    <code className="font-mono">M = 10</code> in the Move-Budget sensitivity sweep, reverse-move thrashing reaches{" "}
-                    <strong className="text-amber-700">10.0%</strong> (above the &lt;5% target), reported openly as a low-budget sensitivity limit before dropping to{" "}
-                    <code className="font-mono">3.0%–3.7%</code> for <code className="font-mono">M ≥ 25</code>.
-                  </li>
-                </ul>
-              </div>
             </div>
 
             <div>

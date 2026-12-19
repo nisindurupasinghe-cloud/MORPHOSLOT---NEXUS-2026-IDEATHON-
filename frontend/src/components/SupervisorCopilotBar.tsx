@@ -178,10 +178,11 @@ export const SupervisorCopilotBar: React.FC<SupervisorCopilotBarProps> = ({
 
   const handleCopyBrief = async () => {
     if (!brief) return;
+    const fmt = (s: string) => (managerMode ? humanizeCopilotText(s) : s);
     const text = [
-      brief.headline,
-      ...brief.bullets.map((b) => `- ${b}`),
-      `Watchout: ${brief.watchout}`,
+      fmt(brief.headline),
+      ...brief.bullets.map((b) => `- ${fmt(b)}`),
+      `Watchout: ${fmt(brief.watchout)}`,
     ].join("\n");
     try {
       await navigator.clipboard.writeText(text);
@@ -347,7 +348,7 @@ export const SupervisorCopilotBar: React.FC<SupervisorCopilotBarProps> = ({
           {proposal.warnings.length > 0 && (
             <ul className="list-disc pl-4 text-[11px] text-amber-900 space-y-0.5">
               {proposal.warnings.map((w, i) => (
-                <li key={i}>{w}</li>
+                <li key={i}>{managerMode ? humanizeCopilotText(w) : w}</li>
               ))}
             </ul>
           )}
@@ -378,7 +379,9 @@ export const SupervisorCopilotBar: React.FC<SupervisorCopilotBarProps> = ({
         <div className="rounded-md border border-zinc-200 bg-zinc-50/80 p-3 space-y-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-zinc-900">{brief.headline}</span>
+              <span className="font-semibold text-zinc-900">
+                {managerMode ? humanizeCopilotText(brief.headline) : brief.headline}
+              </span>
               <EngineBadge
                 engine={brief.engine}
                 modelUsed={brief.model_used}
@@ -413,12 +416,13 @@ export const SupervisorCopilotBar: React.FC<SupervisorCopilotBarProps> = ({
 
           <ul className="list-disc pl-4 space-y-1 text-zinc-700 leading-relaxed">
             {brief.bullets.map((b, i) => (
-              <li key={i}>{b}</li>
+              <li key={i}>{managerMode ? humanizeCopilotText(b) : b}</li>
             ))}
           </ul>
 
           <div className="text-[11px] text-amber-900 bg-amber-50/70 border border-amber-200/80 rounded px-2.5 py-1.5">
-            <strong>Watchout:</strong> {brief.watchout}
+            <strong>Watchout:</strong>{" "}
+            {managerMode ? humanizeCopilotText(brief.watchout) : brief.watchout}
           </div>
         </div>
       )}
